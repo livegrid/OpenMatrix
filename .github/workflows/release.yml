@@ -1,0 +1,366 @@
+name: Build & Release LiveGrid Firmware
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      release_notes:
+        description: "Optional custom release notes markdown (defaults to RELEASE_NOTES.md or git commits since previous tag)"
+        required: false
+        default: ""
+      force_release:
+        description: "Re-publish release assets & downstream repos even if tag vX.Y.Z already exists"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: livegrid-release-main
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build 78x78 & 64x64 Firmware
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      prev_tag: ${{ steps.meta.outputs.prev_tag }}
+      should_release: ${{ steps.meta.outputs.should_release }}
+
+    steps:
+      - name: Checkout OpenMatrix
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine firmware version & release state
+        id: meta
+        run: |
+          VERSION=$(python3 .github/scripts/release_helper.py version --settings include/GeneralSettings.h)
+          TAG="v${VERSION}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+          PREV_TAG=$(git tag --list 'v*' --sort=-v:refname | grep -Fxv "${TAG}" | head -n 1 || true)
+          echo "prev_tag=${PREV_TAG}" >> "$GITHUB_OUTPUT"
+
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.force_release }}" = "true" ]; then
+              echo "should_release=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "should_release=false" >> "$GITHUB_OUTPUT"
+              echo "Tag ${TAG} already exists; running build verification + private sync only."
+            fi
+          else
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            echo "New version ${TAG} detected (previous: ${PREV_TAG:-none}); will publish full release."
+          fi
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+          restore-keys: |
+            pio-${{ runner.os }}-
+
+      - name: Install PlatformIO & esptool
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install platformio "esptool>=4.7,<5"
+
+      - name: Build 78x78 Upcycled & 64x64 Original firmware + merged images
+        run: |
+          VERSION="${{ steps.meta.outputs.version }}"
+          mkdir -p dist/7878 dist/6464
+
+          BOOT_APP0=$(find "$HOME/.platformio/packages" -name "boot_app0.bin" | head -n 1)
+          if [ -z "$BOOT_APP0" ]; then
+            echo "::error::Could not locate boot_app0.bin in ~/.platformio/packages"
+            exit 1
+          fi
+
+          # 1. Build & package 78x78 Upcycled (MBI5153, data/)
+          # Keep PLATFORMIO_DATA_DIR consistent and copy artifacts out before switching to data64,
+          # because changing PLATFORMIO_DATA_DIR causes PlatformIO to clean .pio/build.
+          PLATFORMIO_DATA_DIR=data pio run -e livegrid-78x78-upcycled
+          PLATFORMIO_DATA_DIR=data pio run -e livegrid-78x78-upcycled -t buildfs
+          B78=".pio/build/livegrid-78x78-upcycled"
+          cp "$B78/firmware.bin" "dist/livegrid-78x78-upcycled-v${VERSION}.bin"
+          cp "$B78/bootloader.bin" "$B78/partitions.bin" "$B78/firmware.bin" "$B78/littlefs.bin" "$BOOT_APP0" dist/7878/
+          python3 -m esptool --chip esp32s3 merge_bin \
+            -o dist/7878/merged-firmware.bin \
+            --flash_mode dio --flash_freq 40m --flash_size 8MB \
+            0x0 dist/7878/bootloader.bin \
+            0x8000 dist/7878/partitions.bin \
+            0xe000 dist/7878/boot_app0.bin \
+            0x10000 dist/7878/firmware.bin \
+            0x670000 dist/7878/littlefs.bin
+
+          # 2. Build & package 64x64 Original (HUB75, data64/)
+          PLATFORMIO_DATA_DIR=data64 pio run -e livegrid-64x64-original
+          PLATFORMIO_DATA_DIR=data64 pio run -e livegrid-64x64-original -t buildfs
+          B64=".pio/build/livegrid-64x64-original"
+          cp "$B64/firmware.bin" "dist/livegrid-64x64-original-v${VERSION}.bin"
+          cp "$B64/bootloader.bin" "$B64/partitions.bin" "$B64/firmware.bin" "$B64/littlefs.bin" "$BOOT_APP0" dist/6464/
+          python3 -m esptool --chip esp32s3 merge_bin \
+            -o dist/6464/merged-firmware.bin \
+            --flash_mode dio --flash_freq 40m --flash_size 8MB \
+            0x0 dist/6464/bootloader.bin \
+            0x8000 dist/6464/partitions.bin \
+            0xe000 dist/6464/boot_app0.bin \
+            0x10000 dist/6464/firmware.bin \
+            0x670000 dist/6464/littlefs.bin
+
+          ls -lh dist/ dist/7878/ dist/6464/
+
+      - name: Generate release notes
+        if: steps.meta.outputs.should_release == 'true'
+        env:
+          CUSTOM_NOTES: ${{ inputs.release_notes }}
+        run: |
+          python3 .github/scripts/release_helper.py release-notes \
+            --version "${{ steps.meta.outputs.version }}" \
+            --prev-tag "${{ steps.meta.outputs.prev_tag }}" \
+            --notes "$CUSTOM_NOTES" \
+            --output dist/release-notes.md
+          cat dist/release-notes.md
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: livegrid-firmware-v${{ steps.meta.outputs.version }}
+          path: dist/
+          retention-days: 14
+
+  publish-release:
+    name: Publish OpenMatrix GitHub Release
+    runs-on: ubuntu-latest
+    needs: build
+    if: needs.build.outputs.should_release == 'true'
+
+    steps:
+      - name: Checkout OpenMatrix
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: livegrid-firmware-v${{ needs.build.outputs.version }}
+          path: dist
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          BIN78="dist/livegrid-78x78-upcycled-v${VERSION}.bin"
+          BIN64="dist/livegrid-64x64-original-v${VERSION}.bin"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$BIN78" "$BIN64" --clobber
+            gh release edit "$TAG" --title "LiveGrid ${TAG}" --notes-file dist/release-notes.md
+          else
+            gh release create "$TAG" "$BIN78" "$BIN64" \
+              --target "$GITHUB_SHA" \
+              --title "LiveGrid ${TAG}" \
+              --notes-file dist/release-notes.md
+          fi
+
+  sync-private:
+    name: Sync livegrid/private-openmatrix
+    runs-on: ubuntu-latest
+    needs: build
+
+    steps:
+      - name: Verify RELEASE_TOKEN secret is configured
+        env:
+          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: |
+          if [ -z "$RELEASE_TOKEN" ]; then
+            echo "::error::RELEASE_TOKEN secret is not set. Create a Fine-Grained PAT with Contents: Read & Write on livegrid/private-openmatrix, livegrid/Livegrid-Web-Installer, and livegrid/livegrid.github.io, and add it as repository secret RELEASE_TOKEN."
+            exit 1
+          fi
+
+      - name: Checkout OpenMatrix
+        uses: actions/checkout@v4
+        with:
+          path: openmatrix
+          fetch-depth: 0
+
+      - name: Checkout private-openmatrix
+        uses: actions/checkout@v4
+        with:
+          repository: livegrid/private-openmatrix
+          token: ${{ secrets.RELEASE_TOKEN }}
+          path: private-openmatrix
+          fetch-depth: 0
+
+      - name: Merge OpenMatrix main into private-openmatrix
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+          SHOULD_RELEASE: ${{ needs.build.outputs.should_release }}
+        run: |
+          cd private-openmatrix
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          DEFAULT_BRANCH=$(git symbolic-ref --short HEAD 2>/dev/null || git remote show origin | awk '/HEAD branch/ {print $NF}')
+          git remote add openmatrix ../openmatrix
+          git fetch openmatrix HEAD:refs/remotes/openmatrix/main
+          git merge --no-edit openmatrix/main
+          git push origin "HEAD:${DEFAULT_BRANCH}"
+          if [ "$SHOULD_RELEASE" = "true" ]; then
+            git tag -f "$TAG" HEAD
+            git push origin "refs/tags/${TAG}" --force
+          fi
+
+  update-web-installer:
+    name: Update livegrid/Livegrid-Web-Installer
+    runs-on: ubuntu-latest
+    needs: [build, publish-release]
+    if: needs.build.outputs.should_release == 'true'
+
+    steps:
+      - name: Verify RELEASE_TOKEN secret is configured
+        env:
+          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: |
+          if [ -z "$RELEASE_TOKEN" ]; then
+            echo "::error::RELEASE_TOKEN secret is not set."
+            exit 1
+          fi
+
+      - name: Checkout OpenMatrix helper scripts
+        uses: actions/checkout@v4
+        with:
+          path: openmatrix
+
+      - name: Checkout Livegrid-Web-Installer
+        uses: actions/checkout@v4
+        with:
+          repository: livegrid/Livegrid-Web-Installer
+          token: ${{ secrets.RELEASE_TOKEN }}
+          path: installer
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: livegrid-firmware-v${{ needs.build.outputs.version }}
+          path: dist
+
+      - name: Update binaries, manifests, and index.html
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          cp dist/7878/bootloader.bin dist/7878/partitions.bin dist/7878/boot_app0.bin \
+             dist/7878/firmware.bin dist/7878/littlefs.bin dist/7878/merged-firmware.bin \
+             installer/firmware7878/
+
+          cp dist/6464/bootloader.bin dist/6464/partitions.bin dist/6464/boot_app0.bin \
+             dist/6464/firmware.bin dist/6464/littlefs.bin dist/6464/merged-firmware.bin \
+             installer/firmware6464/
+
+          python3 openmatrix/.github/scripts/release_helper.py update-installer \
+            --installer-dir installer \
+            --version "$VERSION"
+
+      - name: Commit and push Livegrid-Web-Installer
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          cd installer
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          DEFAULT_BRANCH=$(git symbolic-ref --short HEAD 2>/dev/null || git remote show origin | awk '/HEAD branch/ {print $NF}')
+          git add firmware7878 firmware6464 manifest7878.json manifest6464.json index.html
+          if git diff --cached --quiet; then
+            echo "No changes to commit in Livegrid-Web-Installer."
+          else
+            git commit -m "Update 78x78 and 64x64 firmware to v${VERSION}"
+            git push origin "HEAD:${DEFAULT_BRANCH}"
+          fi
+
+  update-docs:
+    name: Update livegrid/livegrid.github.io
+    runs-on: ubuntu-latest
+    needs: [build, publish-release]
+    if: needs.build.outputs.should_release == 'true'
+
+    steps:
+      - name: Verify RELEASE_TOKEN secret is configured
+        env:
+          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: |
+          if [ -z "$RELEASE_TOKEN" ]; then
+            echo "::error::RELEASE_TOKEN secret is not set."
+            exit 1
+          fi
+
+      - name: Checkout OpenMatrix
+        uses: actions/checkout@v4
+        with:
+          path: openmatrix
+          fetch-depth: 0
+
+      - name: Checkout livegrid.github.io
+        uses: actions/checkout@v4
+        with:
+          repository: livegrid/livegrid.github.io
+          token: ${{ secrets.RELEASE_TOKEN }}
+          path: docs-site
+          fetch-depth: 0
+
+      - name: Set up Python & install MkDocs Material
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install MkDocs
+        run: python3 -m pip install --upgrade pip && python3 -m pip install mkdocs mkdocs-material
+
+      - name: Update docs and rebuild MkDocs site
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          PREV_TAG: ${{ needs.build.outputs.prev_tag }}
+          CUSTOM_NOTES: ${{ inputs.release_notes }}
+        run: |
+          python3 openmatrix/.github/scripts/release_helper.py update-docs \
+            --docs-dir docs-site \
+            --version "$VERSION" \
+            --prev-tag "$PREV_TAG" \
+            --repo openmatrix \
+            --notes "$CUSTOM_NOTES" \
+            --notes-file openmatrix/RELEASE_NOTES.md
+
+          cd docs-site
+          mkdocs build
+
+      - name: Commit, push, and deploy livegrid.github.io
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          cd docs-site
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          DEFAULT_BRANCH=$(git symbolic-ref --short HEAD 2>/dev/null || git remote show origin | awk '/HEAD branch/ {print $NF}')
+          git add docs/update.md docs/changelog.md site/
+          if git diff --cached --quiet; then
+            echo "No changes to commit in livegrid.github.io."
+          else
+            git commit -m "Update docs and firmware download links to v${VERSION}"
+            git push origin "HEAD:${DEFAULT_BRANCH}"
+          fi
+          mkdocs gh-deploy --force
