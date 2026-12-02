@@ -1,5 +1,6 @@
 #define DEFAULT_POWER true
 #define DEFAULT_AUTOBRIGHTNESS true
+#define DEFAULT_AUTOBRIGHTNESS_CURVE 1  // medium
 #define DEFAULT_BRIGHTNESS 100
 #define DEFAULT_MODE OpenMatrixMode::AQUARIUM
 #define DEFAULT_FIRST_BOOT true

@@ -141,6 +141,24 @@ void UI::begin() {
     }
   });
 
+  // on Auto Brightness curve change (0 low, 1 medium, 2 high)
+  _server->on("/openmatrix/autobrightness/curve", HTTP_POST, [&]() {
+    JsonDocument json;
+    DeserializationError err = deserializeJson(json, _server->arg("plain"));
+
+    if (err == DeserializationError::Ok && json["curve"].is<uint8_t>() &&
+        json["curve"].as<uint8_t>() <= 2) {
+      if (_on_autobrightness_curve_cb) {
+        _on_autobrightness_curve_cb(json["curve"].as<uint8_t>());
+        log_i("Auto brightness curve set to: %d", json["curve"].as<uint8_t>());
+      }
+      return _server->send(200, "application/json", ok_response);
+    } else {
+      log_e("Invalid auto brightness curve request.");
+      return _server->send(400, "application/json", invalid_response);
+    }
+  });
+
   // on Brightness Change
   _server->on("/openmatrix/brightness", HTTP_POST, [&]() {
     JsonDocument json;
@@ -442,6 +460,10 @@ void UI::begin() {
 
 void UI::onPower(onPowerCallback cb) {
   _on_power_cb = cb;
+}
+
+void UI::onAutoBrightnessCurve(onAutoBrightnessCurveCallback cb) {
+  _on_autobrightness_curve_cb = cb;
 }
 
 void UI::onAutoBrightness(onAutoBrightnessCallback cb) {

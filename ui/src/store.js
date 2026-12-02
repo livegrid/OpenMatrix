@@ -102,6 +102,23 @@ export const toggleAutoBrightness = async ({ detail }) => {
   return response;
 };
 
+// 0 low, 1 medium, 2 high
+export const updateAutoBrightnessCurve = async (curve) => {
+  const response = await fetchWithTimeout(`${API_URL}/openmatrix/autobrightness/curve`, {
+    method: "POST",
+    timeout: 2000,
+    body: JSON.stringify({ curve }),
+  });
+  if (response.status === 200) {
+    state.set({
+      ...get(state),
+      // @ts-ignore
+      autobrightnessCurve: curve,
+    });
+  }
+  return response;
+};
+
 export const updateBrightness = async (value) => {
   const response = await fetchWithTimeout(`${API_URL}/openmatrix/brightness`, {
     method: "POST",

@@ -32,11 +32,20 @@ float AutoBrightness::getLux() {
   return sensorWorking ? lux : 0;
 }
 
-uint8_t AutoBrightness::matrixBrightness() {
+uint8_t AutoBrightness::matrixBrightness(uint8_t curve) {
+  if (curve >= AB_CURVE_COUNT) curve = AB_CURVE_MEDIUM;
+  // Floor scale and ramp exponent per curve. Medium reproduces the original
+  // linear lux -> brightness map exactly.
+  static const float kFloorScale[AB_CURVE_COUNT] = {0.6f, 1.0f, 1.3f};
+  static const float kExponent[AB_CURVE_COUNT] = {2.0f, 1.0f, 0.5f};
+
+  const float floorF = minBrightness * kFloorScale[curve];
+  const uint8_t floorB = (uint8_t)constrain(floorF, 1.0f, (float)maxBrightness);
   if (!sensorWorking) {
-    return minBrightness;  // or some default value
+    return floorB;
   }
-  long matrixBrightness = map(lux, minLux, maxLux, minBrightness, maxBrightness);
-  matrixBrightness = constrain(matrixBrightness, minBrightness, maxBrightness);
-  return uint8_t(matrixBrightness);
+  float t = (lux - minLux) / float(maxLux - minLux);
+  t = constrain(t, 0.0f, 1.0f);
+  if (curve != AB_CURVE_MEDIUM) t = powf(t, kExponent[curve]);
+  return uint8_t(floorB + (maxBrightness - floorB) * t + 0.5f);
 }
