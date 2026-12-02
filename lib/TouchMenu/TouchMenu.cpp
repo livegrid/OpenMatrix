@@ -1,5 +1,7 @@
 #include "TouchMenu.h"
 #include "Aquarium.h"
+#include "TimeService.h"
+#include "ClockOverlay.h"
 #include "driver/touch_sensor.h"
 
 namespace {
@@ -47,7 +49,7 @@ std::string TouchMenu::getTemperatureUnitText() const {
 }
 
 std::vector<std::string> TouchMenu::getItemList() const {
-  std::vector<std::string> baseList = {"Go Back","WiFi Info", getSensorDataMenuText(), getTemperatureUnitText(), "Brightness", "Start Demo", "Turn Off", "Factory Reset"};
+  std::vector<std::string> baseList = {"Go Back","WiFi Info", getSensorDataMenuText(), getTemperatureUnitText(), "Brightness", "Clock", "Start Demo", "Turn Off", "Factory Reset"};
   return baseList;
 }
 
@@ -76,6 +78,9 @@ void TouchMenu::executeMenuItem(const std::string& selectedOption) {
     currentMenuItem = 0;
   } else if (selectedOption == "Brightness") {
     showBrightnessControl = true;
+    currentMenuItem = 0;
+  } else if (selectedOption == "Clock") {
+    showClockControl = true;
     currentMenuItem = 0;
   }
 }
@@ -115,6 +120,10 @@ void TouchMenu::handleSingleTap(uint8_t pin) {
       } else if (pin == 13) { // Use pin 13 to scroll through the menu
         currentMenuItem = (currentMenuItem + 1) % (stateManager->getState()->autobrightness ? 2 : 3); // Toggle between Go Back, Auto/Manual, and Adjust if in manual mode
       }
+      return;
+    }
+    if (showClockControl) {
+      handleClockMenuTap(pin);
       return;
     }
     if (showWiFiInfo) {
@@ -181,6 +190,8 @@ void TouchMenu::displayMenu() {
     }
   } else if (showBrightnessControl) {
     displayBrightnessControl();
+  } else if (showClockControl) {
+    displayClockControl();
   } else if (confirmationRequired) {
     displayConfirmation("Factory Reset?");
   } else {
@@ -308,6 +319,92 @@ void TouchMenu::displayBrightnessControl() {
     matrix->background->println("");
     matrix->background->println(("Current: " + String(brightness) + "/255").c_str());
   }
+}
+
+// Clock submenu: Go Back, On/Off, and once the clock is on, 24h/12h, the
+// black border used over the aquarium, row vs stacked layout, and (12-hour
+// only) the AM/PM marker.
+uint8_t TouchMenu::clockMenuItemCount() const {
+  const auto& clock = stateManager->getState()->settings.clock;
+  if (!clock.enabled) return 2;
+  return clock.format24h ? 5 : 6;
+}
+
+void TouchMenu::handleClockMenuTap(uint8_t pin) {
+  auto& clock = stateManager->getState()->settings.clock;
+  if (pin == 13) {
+    currentMenuItem = (currentMenuItem + 1) % clockMenuItemCount();
+    return;
+  }
+  if (pin != 11) return;
+  switch (currentMenuItem) {
+    case 0:
+      showClockControl = false;
+      currentMenuItem = 0;
+      return;
+    case 1:
+      clock.enabled = !clock.enabled;
+      if (currentMenuItem >= clockMenuItemCount()) currentMenuItem = 0;
+      break;
+    case 2:
+      clock.format24h = !clock.format24h;
+      if (currentMenuItem >= clockMenuItemCount()) currentMenuItem = 0;
+      break;
+    case 3:
+      clock.outline = !clock.outline;
+      break;
+    case 4:
+      clock.layout = clock.layout == CLOCK_LAYOUT_STACKED ? CLOCK_LAYOUT_ROW : CLOCK_LAYOUT_STACKED;
+      break;
+    case 5:
+      clock.meridiem = !clock.meridiem;
+      break;
+  }
+  stateManager->save();
+  log_i("Clock: enabled=%d 24h=%d border=%d layout=%d", clock.enabled, clock.format24h,
+        clock.outline, clock.layout);
+}
+
+void TouchMenu::displayClockControl() {
+  const auto& clock = stateManager->getState()->settings.clock;
+  auto item = [&](uint8_t index, const char* label) {
+    matrix->background->setTextColor(currentMenuItem == index ? activeColor : inactiveColor);
+    matrix->background->print(">");
+    matrix->background->println(label);
+  };
+
+  matrix->background->setTextColor(inactiveColor);
+  matrix->background->println("Clock:");
+  matrix->background->println("");
+  item(0, "Go Back");
+  item(1, clock.enabled ? "Clock: On" : "Clock: Off");
+  if (clock.enabled) {
+    item(2, clock.format24h ? "24 Hour" : "12 Hour");
+    item(3, clock.outline ? "Border: On" : "Border: Off");
+    item(4, clock.layout == CLOCK_LAYOUT_STACKED ? "Layout: Stack" : "Layout: Row");
+    if (!clock.format24h) item(5, clock.meridiem ? "AM/PM: On" : "AM/PM: Off");
+  }
+
+  // Sync state and the active timezone (city part only, to fit the panel).
+  TimeService& ts = TimeService::getInstance();
+  // Six items plus status would run off a 64-px panel; drop the spacer then.
+  if (clockMenuItemCount() < 6) matrix->background->println("");
+  matrix->background->setTextColor(activeColor);
+  struct tm now;
+  if (ts.getLocalTime(now)) {
+    char buf[12];
+    strftime(buf, sizeof(buf), "%H:%M:%S", &now);
+    matrix->background->println(buf);
+  } else {
+    matrix->background->println("Syncing...");
+  }
+  matrix->background->setTextColor(inactiveColor);
+  String zone = ts.currentTimezone();
+  const int slash = zone.lastIndexOf('/');
+  if (slash >= 0) zone = zone.substring(slash + 1);
+  zone.replace('_', ' ');
+  if (zone.length() > 12) zone = zone.substring(0, 12);
+  matrix->background->println(zone.c_str());
 }
 
 void TouchMenu::setupInterrupts() {

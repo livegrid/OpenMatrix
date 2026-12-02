@@ -70,6 +70,10 @@ ImageDraw imageDraw(&matrix);
 #include "TextDraw.h"
 TextDraw textDraw(&matrix);
 
+#include "ClockOverlay.h"
+#include "TimeService.h"
+ClockOverlay clockOverlay(&matrix, &stateManager);
+
 #ifdef WIFI_ENABLED
 WebServerManager webServerManager(&matrix, &effectManager, &imageDraw,
                                   &stateManager, &taskManager);
@@ -209,22 +213,29 @@ void displayTask(void* parameter) {
         matrix.background->display();
 #endif
       } else {
+        const bool clockOn = clockOverlay.isEnabled();
         switch (stateManager.getState()->mode) {
           case OpenMatrixMode::EFFECT:
             effectManager.updateCurrentEffect();
+            if (clockOn) clockOverlay.compose();
             matrix.background->display();
             break;
           case OpenMatrixMode::IMAGE:
             imageDraw.showGIF();
+            if (clockOn) clockOverlay.compose();
             matrix.background->display();
             break;
           case OpenMatrixMode::TEXT:
             textDraw.setSize(stateManager.getState()->text.size);
             textDraw.drawText(stateManager.getState()->text.payload);
+            if (clockOn) clockOverlay.compose();
             matrix.background->display();
             break;
           case OpenMatrixMode::AQUARIUM:
             aquarium.update(touchMenu.showSensorData());
+            // Blended into the background so the black border can darken
+            // the water; sensor text on the foreground stays on top.
+            if (clockOn) clockOverlay.compose();
             aquarium.display();
             break;
           case OpenMatrixMode::DMX:
@@ -233,6 +244,9 @@ void displayTask(void* parameter) {
           default:
             break;
         }
+        // GIF and DMX frames only redraw part of the background, so put
+        // back whatever the clock covered.
+        if (clockOn) clockOverlay.restore();
       }
 
       static int64_t updateTimeUs = 0;
@@ -512,6 +526,11 @@ void setup(void) {
 
   stateManager.restore();
   stateManager.startPeriodicSave();
+
+#ifdef WIFI_ENABLED
+  // Applies the saved timezone, then syncs NTP / detects the zone once WiFi is up.
+  TimeService::getInstance().begin(&stateManager);
+#endif
 
 #ifdef RUN_DEMO
   if (stateManager.getState()->firstBoot) {

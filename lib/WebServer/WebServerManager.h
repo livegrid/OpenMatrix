@@ -40,4 +40,6 @@ private:
     void handleModeChange();
     void handleGetState();
     void handleEffectSettings();
+    void setupClockRoutes();
+    void sendClockSettings();
 };

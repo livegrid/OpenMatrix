@@ -170,6 +170,20 @@ struct State {
             float darkHysteresisLux = 0.5f;
             uint16_t darkStabilitySeconds = 15;
         } scheduler;
+        struct {
+            bool enabled = false;
+            bool format24h = true;
+            bool outline = true;          // black border when overlaid
+            bool autoTimezone = true;     // detect timezone from public IP
+            String timezone = "UTC";      // IANA name, e.g. "Europe/Berlin"
+            String posix = "UTC0";        // POSIX TZ rule applied to libc
+            uint8_t effect = 0;           // ClockEffect
+            uint8_t position = 1;         // ClockPosition
+            uint8_t size = 1;             // ClockSize
+            uint8_t color = 0;            // ClockColor
+            uint8_t layout = 0;           // ClockLayout: 0 row, 1 hours over minutes
+            bool meridiem = true;         // AM/PM marker in 12-hour mode
+        } clock;
     } settings;
 };
 
