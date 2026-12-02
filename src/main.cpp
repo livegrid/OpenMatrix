@@ -217,25 +217,26 @@ void displayTask(void* parameter) {
         switch (stateManager.getState()->mode) {
           case OpenMatrixMode::EFFECT:
             effectManager.updateCurrentEffect();
-            if (clockOn) clockOverlay.compose();
+            if (clockOn) clockOverlay.compose(matrix.background);
             matrix.background->display();
             break;
           case OpenMatrixMode::IMAGE:
             imageDraw.showGIF();
-            if (clockOn) clockOverlay.compose();
+            if (clockOn) clockOverlay.compose(matrix.background);
             matrix.background->display();
             break;
           case OpenMatrixMode::TEXT:
             textDraw.setSize(stateManager.getState()->text.size);
             textDraw.drawText(stateManager.getState()->text.payload);
-            if (clockOn) clockOverlay.compose();
+            if (clockOn) clockOverlay.compose(matrix.background);
             matrix.background->display();
             break;
           case OpenMatrixMode::AQUARIUM:
             aquarium.update(touchMenu.showSensorData());
-            // Blended into the background so the black border can darken
-            // the water; sensor text on the foreground stays on top.
-            if (clockOn) clockOverlay.compose();
+            // Fish and plants live on the foreground layer, so the clock is
+            // blended into it (water as the base underneath). It then sits
+            // on top of everything and goes out in the aquarium's own pass.
+            if (clockOn) clockOverlay.compose(matrix.foreground, matrix.background);
             aquarium.display();
             break;
           case OpenMatrixMode::DMX:

@@ -322,12 +322,12 @@ void TouchMenu::displayBrightnessControl() {
 }
 
 // Clock submenu: Go Back, On/Off, and once the clock is on, 24h/12h, the
-// black border used over the aquarium, row vs stacked layout, and (12-hour
-// only) the AM/PM marker.
+// black border used over the aquarium, row vs stacked layout, digit colour,
+// digit size, and (12-hour only) the AM/PM marker.
 uint8_t TouchMenu::clockMenuItemCount() const {
   const auto& clock = stateManager->getState()->settings.clock;
   if (!clock.enabled) return 2;
-  return clock.format24h ? 5 : 6;
+  return clock.format24h ? 7 : 8;
 }
 
 void TouchMenu::handleClockMenuTap(uint8_t pin) {
@@ -356,7 +356,13 @@ void TouchMenu::handleClockMenuTap(uint8_t pin) {
     case 4:
       clock.layout = clock.layout == CLOCK_LAYOUT_STACKED ? CLOCK_LAYOUT_ROW : CLOCK_LAYOUT_STACKED;
       break;
-    case 5:
+    case 5:  // cycle palettes; Custom uses the colour picked in the web UI
+      clock.color = (clock.color + 1) % CLOCK_COLOR_COUNT;
+      break;
+    case 6:
+      clock.size = (clock.size + 1) % CLOCK_SIZE_COUNT;
+      break;
+    case 7:
       clock.meridiem = !clock.meridiem;
       break;
   }
@@ -373,22 +379,38 @@ void TouchMenu::displayClockControl() {
     matrix->background->println(label);
   };
 
+  // Fit up to 8 items on the panel: keep the header and items, then add the
+  // time/timezone status, then the spacers, as far as the height allows.
+  const uint8_t count = clockMenuItemCount();
+  const int maxLines = (matrix->getYResolution() + 1) / 6;  // 6 px per line
+  int used = 1 + count;
+  const bool showStatus = used + 2 <= maxLines;
+  if (showStatus) used += 2;
+  const bool topGap = used + 1 <= maxLines;
+  if (topGap) used++;
+  const bool statusGap = showStatus && used + 1 <= maxLines;
   matrix->background->setTextColor(inactiveColor);
   matrix->background->println("Clock:");
-  matrix->background->println("");
+  if (topGap) matrix->background->println("");
   item(0, "Go Back");
   item(1, clock.enabled ? "Clock: On" : "Clock: Off");
   if (clock.enabled) {
     item(2, clock.format24h ? "24 Hour" : "12 Hour");
     item(3, clock.outline ? "Border: On" : "Border: Off");
     item(4, clock.layout == CLOCK_LAYOUT_STACKED ? "Layout: Stack" : "Layout: Row");
-    if (!clock.format24h) item(5, clock.meridiem ? "AM/PM: On" : "AM/PM: Off");
+    static const char* const kColorNames[] = {"Color: Aurora", "Color: White", "Color: Amber",
+                                              "Color: Ice", "Color: Custom"};
+    item(5, kColorNames[clock.color < CLOCK_COLOR_COUNT ? clock.color : 0]);
+    static const char* const kSizeNames[] = {"Size: Small", "Size: Medium", "Size: Large",
+                                             "Size: XL"};
+    item(6, kSizeNames[clock.size < CLOCK_SIZE_COUNT ? clock.size : CLOCK_SIZE_LARGE]);
+    if (!clock.format24h) item(7, clock.meridiem ? "AM/PM: On" : "AM/PM: Off");
   }
+  if (!showStatus) return;
 
   // Sync state and the active timezone (city part only, to fit the panel).
   TimeService& ts = TimeService::getInstance();
-  // Six items plus status would run off a 64-px panel; drop the spacer then.
-  if (clockMenuItemCount() < 6) matrix->background->println("");
+  if (statusGap) matrix->background->println("");
   matrix->background->setTextColor(activeColor);
   struct tm now;
   if (ts.getLocalTime(now)) {

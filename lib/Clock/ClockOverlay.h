@@ -16,18 +16,38 @@ enum ClockEffect : uint8_t {
 };
 
 enum ClockPosition : uint8_t { CLOCK_POS_TOP = 0, CLOCK_POS_MIDDLE, CLOCK_POS_BOTTOM };
-enum ClockSize : uint8_t { CLOCK_SIZE_SMALL = 0, CLOCK_SIZE_LARGE };
+enum ClockSize : uint8_t {
+  CLOCK_SIZE_SMALL = 0,
+  CLOCK_SIZE_MEDIUM,
+  CLOCK_SIZE_LARGE,
+  CLOCK_SIZE_XL,
+  CLOCK_SIZE_COUNT
+};
 enum ClockLayout : uint8_t { CLOCK_LAYOUT_ROW = 0, CLOCK_LAYOUT_STACKED };
-enum ClockColor : uint8_t { CLOCK_COLOR_AURORA = 0, CLOCK_COLOR_WHITE, CLOCK_COLOR_AMBER, CLOCK_COLOR_ICE };
+enum ClockColor : uint8_t {
+  CLOCK_COLOR_AURORA = 0,
+  CLOCK_COLOR_WHITE,
+  CLOCK_COLOR_AMBER,
+  CLOCK_COLOR_ICE,
+  CLOCK_COLOR_CUSTOM,  // settings.clock.customColor (0xRRGGBB)
+  CLOCK_COLOR_COUNT
+};
 
 // Animated HH:MM clock blended over whatever the current mode drew.
 //
-// The clock renders into its own premultiplied RGBA buffer and is
-// alpha-blended into matrix->background just before the frame is pushed.
-// The foreground layer treats black as transparent, so this is the only way
-// the optional black border can actually darken the aquarium underneath.
-// restore() puts back the pixels compose() overwrote, because GIF and DMX
-// modes only redraw part of the background each frame.
+// The clock renders coverage (and how far each pixel is pushed toward white)
+// into a small buffer covering just its own box, kept in internal RAM.
+// Colours are resolved per pixel while blending, from lookup tables, so the
+// whole overlay costs about a millisecond a frame. That matters on MBI5153
+// panels: the driver times its refresh stop for a fixed window, and a slow
+// frame shows up as rolling scan lines.
+//
+// compose() blends into a target layer. In aquarium mode the target is the
+// foreground (fish and plants) with the background as the pixel underneath,
+// so the clock and its black border sit on top of everything and the
+// aquarium's normal compositor pass pushes it out. In other modes the target
+// is the background, and restore() puts back what was covered because GIF
+// and DMX frames only redraw part of it.
 class ClockOverlay {
  public:
   struct Point {
@@ -39,9 +59,11 @@ class ClockOverlay {
 
   bool isEnabled() const;
 
-  // Blend the clock into the background layer. Call after the mode has drawn
-  // and before background->display() / compositor Stack().
-  void compose();
+  // Blend the clock into `target` after the mode has drawn and before the
+  // frame is pushed. With `under` set (aquarium: target = foreground, under =
+  // background), transparent target pixels take their base from `under` and
+  // nothing needs restoring.
+  void compose(GFX_Layer* target, GFX_Layer* under = nullptr);
   // Undo compose() once the frame has been pushed.
   void restore();
 
@@ -94,13 +116,17 @@ class ClockOverlay {
   uint16_t particleCap = 0;
   uint8_t* dotMask = nullptr;  // thick x thick
 
-  // Buffers sized for the whole view.
-  uint8_t* ovl = nullptr;   // premultiplied RGBA
-  CRGB* saved = nullptr;    // background pixels under the last compose()
-  size_t bufferPixels = 0;
+  // Overlay box (view coordinates) and its buffers.
+  int16_t boxX0 = 0, boxY0 = 0, boxW = 0, boxH = 0;
+  uint8_t* ovl = nullptr;    // per pixel: coverage, whiteness (internal RAM)
+  CRGB* saved = nullptr;     // target pixels under the last compose(), box sized
+  uint8_t* rowHue = nullptr; // per box row: aurora hue
+  CRGB* rowColor = nullptr;  // per box row: gradient colour for fixed palettes
+  bool aurora = true;
   int16_t dirtyX0 = 0, dirtyY0 = 0, dirtyX1 = -1, dirtyY1 = -1;  // drawn this frame (inclusive)
   int16_t savedX0 = 0, savedY0 = 0, savedX1 = -1, savedY1 = -1;
   bool hasSaved = false;
+  GFX_Layer* savedLayer = nullptr;
 
   Slot slots[4];
   uint32_t lastSecondMs = 0;
@@ -123,10 +149,12 @@ class ClockOverlay {
 
   void drawMask(int glyph, int16_t ox, float oy, uint8_t alpha,
                 int16_t clipY0, int16_t clipY1, uint8_t whiten = 0);
-  void plot(int16_t x, int16_t y, CRGB c, uint8_t a);
-  void splat(float x, float y, CRGB c, uint8_t a);
-  CRGB colorAt(int16_t x, int16_t y) const;
+  // white: 0 = the palette colour, 255 = pure white.
+  void plot(int16_t x, int16_t y, uint8_t white, uint8_t a);
+  void splat(float x, float y, uint8_t white, uint8_t a);
+  void prepareColors();
+  inline CRGB colorAt(int16_t x, int16_t y) const;
   uint8_t baseHue = 0;
 
-  CRGB* bgPixel(int16_t x, int16_t y);
+  CRGB* layerPixel(GFX_Layer* layer, int16_t x, int16_t y);
 };

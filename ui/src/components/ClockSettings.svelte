@@ -7,8 +7,8 @@
   const EFFECTS = ["Morph", "Slide", "Shatter", "Random"];
   const LAYOUTS = ["Row (HH:MM)", "Stacked (hours over minutes)"];
   const POSITIONS = ["Top", "Middle", "Bottom"];
-  const SIZES = ["Small", "Large"];
-  const COLORS = ["Aurora", "White", "Amber", "Ice"];
+  const SIZES = ["Small", "Medium", "Large", "XL"];
+  const COLORS = ["Aurora", "White", "Amber", "Ice", "Custom"];
 
   const inputClass =
     "min-w-[140px] bg-zinc-50 border border-zinc-200 text-zinc-900 text-sm rounded-lg focus:border-blue-500 block w-full px-2.5 py-1.5 dark:bg-zinc-900 dark:border-zinc-800 dark:text-white dark:focus:border-blue-500 disabled:opacity-50";
@@ -23,6 +23,11 @@
   const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
   $: clock = $state?.settings?.clock ?? {};
+  // state.json keeps the colour as a number; the settings endpoint replies "#RRGGBB".
+  $: customHex =
+    typeof clock.customColor === "number"
+      ? "#" + clock.customColor.toString(16).padStart(6, "0").toUpperCase()
+      : (clock.customColor ?? "#40C8FF");
 
   // Group "Europe/Berlin" style names by region for the picker.
   $: groups = Object.entries(
@@ -198,6 +203,21 @@
       </select>
     </div>
   </div>
+
+  {#if clock.color === 4}
+    <div class="flex flex-row items-center gap-x-3 justify-between" title="Digits use this colour, easing slightly deeper toward the bottom.">
+      <div class="truncate text-sm font-medium text-zinc-800 dark:text-zinc-300">Digit color</div>
+      <div class="flex items-center gap-x-2">
+        <span class="font-mono text-xs uppercase text-zinc-500 dark:text-zinc-400">{customHex}</span>
+        <input
+          type="color"
+          class="h-8 w-12 cursor-pointer rounded-md border border-zinc-200 bg-transparent p-0.5 dark:border-zinc-800"
+          value={customHex}
+          on:change={(e) => apply({ customColor: e.target.value.toUpperCase() })}
+        />
+      </div>
+    </div>
+  {/if}
 
   <hr class="border-zinc-200 dark:border-zinc-900" />
 

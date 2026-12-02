@@ -358,6 +358,9 @@ void WebServerManager::sendClockSettings() {
   doc["color"] = c.color;
   doc["layout"] = c.layout;
   doc["meridiem"] = c.meridiem;
+  char hex[8];
+  snprintf(hex, sizeof(hex), "#%06lX", (unsigned long)(c.customColor & 0xFFFFFF));
+  doc["customColor"] = hex;
   String body;
   serializeJson(doc, body);
   server.send(200, "application/json", body);
@@ -418,8 +421,17 @@ void WebServerManager::setupClockRoutes() {
     if (json["meridiem"].is<bool>()) c.meridiem = json["meridiem"];
     if (json["effect"].is<uint8_t>()) c.effect = min<uint8_t>(json["effect"].as<uint8_t>(), CLOCK_EFFECT_RANDOM);
     if (json["position"].is<uint8_t>()) c.position = min<uint8_t>(json["position"].as<uint8_t>(), CLOCK_POS_BOTTOM);
-    if (json["size"].is<uint8_t>()) c.size = min<uint8_t>(json["size"].as<uint8_t>(), CLOCK_SIZE_LARGE);
-    if (json["color"].is<uint8_t>()) c.color = min<uint8_t>(json["color"].as<uint8_t>(), CLOCK_COLOR_ICE);
+    if (json["size"].is<uint8_t>()) c.size = min<uint8_t>(json["size"].as<uint8_t>(), CLOCK_SIZE_XL);
+    if (json["color"].is<uint8_t>()) c.color = min<uint8_t>(json["color"].as<uint8_t>(), CLOCK_COLOR_CUSTOM);
+    if (json["customColor"].is<const char*>()) {
+      // "#RRGGBB"
+      const char* hex = json["customColor"].as<const char*>();
+      if (hex[0] == '#' && strlen(hex) == 7) {
+        char* end = nullptr;
+        const unsigned long v = strtoul(hex + 1, &end, 16);
+        if (end && *end == '\0') c.customColor = v & 0xFFFFFF;
+      }
+    }
     if (json["layout"].is<uint8_t>()) c.layout = min<uint8_t>(json["layout"].as<uint8_t>(), CLOCK_LAYOUT_STACKED);
 
     const bool wasAuto = c.autoTimezone;

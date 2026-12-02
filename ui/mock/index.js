@@ -77,10 +77,11 @@ const state = {
             posix: 'CET-1CEST,M3.5.0,M10.5.0/3',
             effect: 0,
             position: 1,
-            size: 1,
+            size: 2,
             color: 0,
             layout: 0,
             meridiem: true,
+            customColor: '#40C8FF',
         },
     },
 };

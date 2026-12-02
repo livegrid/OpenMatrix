@@ -110,6 +110,21 @@ void* psAlloc(size_t bytes) {
   return p;
 }
 
+void* fastAlloc(size_t bytes) {
+  void* p = heap_caps_malloc(bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  if (!p) p = psAlloc(bytes);
+  return p;
+}
+
+// Aurora palette: hue -> RGB at fixed saturation, built once.
+CRGB gHueLut[256];
+bool gHueLutReady = false;
+void buildHueLut() {
+  if (gHueLutReady) return;
+  for (int h = 0; h < 256; h++) gHueLut[h] = CRGB(CHSV((uint8_t)h, 185, 255));
+  gHueLutReady = true;
+}
+
 inline float frand() { return (esp_random() & 0xFFFF) / 65535.0f; }
 inline float clamp01(float v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
 inline float smoothstep(float e0, float e1, float x) {
@@ -156,6 +171,15 @@ void ClockOverlay::reset() {
 void ClockOverlay::freeLayout() {
   free(masks);
   masks = nullptr;
+  free(ovl);
+  ovl = nullptr;
+  free(saved);
+  saved = nullptr;
+  free(rowHue);
+  rowHue = nullptr;
+  free(rowColor);
+  rowColor = nullptr;
+  hasSaved = false;
   free(dotMask);
   dotMask = nullptr;
   for (Slot& s : slots) {
@@ -182,26 +206,6 @@ bool ClockOverlay::ensureLayout() {
   layoutKey[1] = H;
   layoutKey[2] = opts;
 
-  // Full-view buffers. W*H is the same in every rotation.
-  const size_t px = (size_t)W * H;
-  if (px > bufferPixels) {
-    free(ovl);
-    free(saved);
-    ovl = (uint8_t*)psAlloc(px * 4);
-    saved = (CRGB*)psAlloc(px * sizeof(CRGB));
-    bufferPixels = (ovl && saved) ? px : 0;
-  }
-  if (!bufferPixels) {
-    log_e("[Clock] Out of memory for overlay buffers");
-    return false;
-  }
-  memset(ovl, 0, bufferPixels * 4);
-  dirtyX0 = W;
-  dirtyY0 = H;
-  dirtyX1 = -1;
-  dirtyY1 = -1;
-  hasSaved = false;
-
   // Size the digits to the panel, shrinking until everything fits.
   //   Row:     HH:MM on one line.
   //   Stacked: HH over MM with no colon, separated by a small gap.
@@ -209,14 +213,11 @@ bool ClockOverlay::ensureLayout() {
   showMeridiem = !cfg.format24h && cfg.meridiem;
   const int16_t meridiemH = showMeridiem ? 7 : 0;
   int16_t gap = 1, colonW = 0, rowGap = 0, totalW = 0;
-  if (stacked) {
-    const float factor = cfg.size == CLOCK_SIZE_SMALL ? 0.25f : 0.40f;
-    digitH = max<int16_t>(9, lroundf(H * factor));
-  } else {
-    const float factor = cfg.size == CLOCK_SIZE_SMALL ? 0.24f : 0.36f;
-    digitH = max<int16_t>(9, lroundf(H * factor));
-  }
-  for (;;) {
+  // Find the largest clock that fits, then take a share of it per ClockSize,
+  // so the four sizes stay distinct on any panel shape.
+  static const float kSizeScale[CLOCK_SIZE_COUNT] = {0.50f, 0.66f, 0.83f, 1.0f};
+  const uint8_t sizeIdx = cfg.size < CLOCK_SIZE_COUNT ? cfg.size : CLOCK_SIZE_LARGE;
+  auto measure = [&]() {
     digitW = max<int16_t>(5, lroundf(digitH * 0.58f));
     stroke = max(2.0f, digitH * 0.13f);
     thick = max<int16_t>(2, lroundf(stroke * 1.1f));  // colon dot diameter
@@ -230,16 +231,18 @@ bool ClockOverlay::ensureLayout() {
       totalW = 4 * digitW + 2 * gap + colonW;
       digitsH = digitH;
     }
-    const bool fits = totalW <= W - 4 && digitsH + meridiemH <= H - 6;
-    if (fits || digitH <= 9) break;
-    digitH--;
-  }
+    return totalW <= W - 4 && digitsH + meridiemH <= H - 6;
+  };
+  digitH = H;
+  while (!measure() && digitH > 9) digitH--;
+  digitH = max<int16_t>(9, lroundf(digitH * kSizeScale[sizeIdx]));
+  measure();
 
-  const int16_t boxH = digitsH + meridiemH;
+  const int16_t blockH = digitsH + meridiemH;
   switch (cfg.position) {
     case CLOCK_POS_TOP: originY = 3; break;
-    case CLOCK_POS_BOTTOM: originY = H - boxH - 3; break;
-    default: originY = (H - boxH) / 2; break;
+    case CLOCK_POS_BOTTOM: originY = H - blockH - 3; break;
+    default: originY = (H - blockH) / 2; break;
   }
 
   const int16_t x0 = (W - totalW) / 2;
@@ -263,6 +266,28 @@ bool ClockOverlay::ensureLayout() {
   meridiemX = slotX[3] + digitW - 10;
   meridiemY = originY + digitsH + 2;
 
+  // Overlay box: the clock plus room for particles and the border.
+  const int16_t margin = max<int16_t>(3, digitH / 3);
+  boxX0 = max<int16_t>(0, x0 - margin);
+  boxY0 = max<int16_t>(0, originY - margin);
+  boxW = min<int16_t>(W, x0 + totalW + margin) - boxX0;
+  boxH = min<int16_t>(H, originY + blockH + margin) - boxY0;
+  ovl = (uint8_t*)fastAlloc((size_t)boxW * boxH * 2);
+  rowHue = (uint8_t*)fastAlloc(boxH);
+  rowColor = (CRGB*)fastAlloc(sizeof(CRGB) * boxH);
+  saved = (CRGB*)psAlloc(sizeof(CRGB) * boxW * boxH);
+  if (!ovl || !rowHue || !rowColor || !saved) {
+    log_e("[Clock] Out of memory for overlay buffers");
+    freeLayout();
+    return false;
+  }
+  memset(ovl, 0, (size_t)boxW * boxH * 2);
+  dirtyX0 = W;
+  dirtyY0 = H;
+  dirtyX1 = -1;
+  dirtyY1 = -1;
+  buildHueLut();
+
   buildGlyphs();
   if (!masks) return false;
 
@@ -270,7 +295,8 @@ bool ClockOverlay::ensureLayout() {
     s.parts = (Particle*)psAlloc(sizeof(Particle) * particleCap);
   }
   reset();
-  log_i("[Clock] Layout %ux%u digit=%dx%d stroke=%.1f", W, H, digitW, digitH, stroke);
+  log_i("[Clock] Layout %ux%u digit=%dx%d stroke=%.1f box=%dx%d", W, H, digitW, digitH,
+        stroke, boxW, boxH);
   return true;
 }
 
@@ -351,37 +377,61 @@ void ClockOverlay::buildGlyphs() {
 // ---------------------------------------------------------------------------
 // Drawing primitives (into the premultiplied overlay buffer)
 
-CRGB ClockOverlay::colorAt(int16_t x, int16_t y) const {
-  const float v = clamp01((float)(y - originY) / max<int16_t>(1, digitsH));
-  switch (stateManager->getState()->settings.clock.color) {
-    case CLOCK_COLOR_WHITE:
-      return CRGB(255, 244, 228);
-    case CLOCK_COLOR_AMBER:
-      return CRGB(255, 190 - (uint8_t)(90 * v), 40 - (uint8_t)(30 * v));
-    case CLOCK_COLOR_ICE:
-      return CRGB(150 - (uint8_t)(100 * v), 230 - (uint8_t)(110 * v), 255);
-    default: {
+// Per-frame colour tables: one gradient entry per box row.
+void ClockOverlay::prepareColors() {
+  const auto& cfg = stateManager->getState()->settings.clock;
+  aurora = cfg.color == CLOCK_COLOR_AURORA || cfg.color >= CLOCK_COLOR_COUNT;
+  const CRGB custom((cfg.customColor >> 16) & 0xFF, (cfg.customColor >> 8) & 0xFF,
+                    cfg.customColor & 0xFF);
+  for (int16_t r = 0; r < boxH; r++) {
+    const float v = clamp01((float)(boxY0 + r - originY) / max<int16_t>(1, digitsH));
+    if (aurora) {
       // Aurora: a slowly drifting two-tone vertical gradient.
-      const uint8_t hue = baseHue + (uint8_t)(v * 70) + (uint8_t)(x >> 1);
-      return CRGB(CHSV(hue, 185, 255));
+      rowHue[r] = baseHue + (uint8_t)(v * 70);
+      continue;
+    }
+    switch (cfg.color) {
+      case CLOCK_COLOR_WHITE:
+        rowColor[r] = CRGB(255, 244, 228);
+        break;
+      case CLOCK_COLOR_AMBER:
+        rowColor[r] = CRGB(255, 190 - (uint8_t)(90 * v), 40 - (uint8_t)(30 * v));
+        break;
+      case CLOCK_COLOR_ICE:
+        rowColor[r] = CRGB(150 - (uint8_t)(100 * v), 230 - (uint8_t)(110 * v), 255);
+        break;
+      default: {  // custom: the chosen colour, easing ~25% deeper toward the bottom
+        const uint8_t k = 255 - (uint8_t)(64 * v);
+        rowColor[r] = CRGB((custom.r * k) >> 8, (custom.g * k) >> 8, (custom.b * k) >> 8);
+        break;
+      }
     }
   }
 }
 
-void ClockOverlay::plot(int16_t x, int16_t y, CRGB c, uint8_t a) {
-  if (!a || x < 0 || y < 0 || x >= viewW || y >= viewH) return;
-  uint8_t* p = ovl + ((size_t)y * viewW + x) * 4;
-  p[0] = satAdd8(p[0], (c.r * a) >> 8);
-  p[1] = satAdd8(p[1], (c.g * a) >> 8);
-  p[2] = satAdd8(p[2], (c.b * a) >> 8);
-  p[3] = satAdd8(p[3], a);
+inline CRGB ClockOverlay::colorAt(int16_t x, int16_t y) const {
+  int16_t r = y - boxY0;
+  r = r < 0 ? 0 : (r >= boxH ? boxH - 1 : r);
+  return aurora ? gHueLut[(uint8_t)(rowHue[r] + (x >> 1))] : rowColor[r];
+}
+
+void ClockOverlay::plot(int16_t x, int16_t y, uint8_t white, uint8_t a) {
+  if (!a) return;
+  const int16_t bx = x - boxX0, by = y - boxY0;
+  if (bx < 0 || by < 0 || bx >= boxW || by >= boxH) return;
+  uint8_t* p = ovl + ((size_t)by * boxW + bx) * 2;
+  const uint16_t old = p[0];
+  if (white || p[1]) {
+    p[1] = (uint8_t)((p[1] * old + white * a) / (old + a));  // coverage-weighted
+  }
+  p[0] = satAdd8(p[0], a);
   if (x < dirtyX0) dirtyX0 = x;
   if (x > dirtyX1) dirtyX1 = x;
   if (y < dirtyY0) dirtyY0 = y;
   if (y > dirtyY1) dirtyY1 = y;
 }
 
-void ClockOverlay::splat(float x, float y, CRGB c, uint8_t a) {
+void ClockOverlay::splat(float x, float y, uint8_t c, uint8_t a) {
   const float fx = floorf(x), fy = floorf(y);
   const float ax = x - fx, ay = y - fy;
   const int16_t ix = (int16_t)fx, iy = (int16_t)fy;
@@ -406,16 +456,8 @@ void ClockOverlay::drawMask(int glyph, int16_t ox, float oy, uint8_t alpha,
       if (!mv) continue;
       const uint8_t a = (mv * alpha) >> 8;
       const int16_t x = ox + i;
-      if (y0 >= clipY0 && y0 <= clipY1) {
-        CRGB c = colorAt(x, y0);
-        if (whiten) c = mixWhite(c, whiten);
-        plot(x, y0, c, (a * wHigh) >> 8);
-      }
-      if (wLow && y1 >= clipY0 && y1 <= clipY1) {
-        CRGB c = colorAt(x, y1);
-        if (whiten) c = mixWhite(c, whiten);
-        plot(x, y1, c, (a * wLow) >> 8);
-      }
+      if (y0 >= clipY0 && y0 <= clipY1) plot(x, y0, whiten, (a * wHigh) >> 8);
+      if (wLow && y1 >= clipY0 && y1 <= clipY1) plot(x, y1, whiten, (a * wLow) >> 8);
     }
   }
 }
@@ -546,9 +588,7 @@ void ClockOverlay::renderSlot(Slot& slot, int16_t ox, int16_t oy, uint32_t now) 
         float a = 255 * tail;
         if (vanishing) a *= 1 - e;
         if (litCount[g0] == 0) a *= smoothstep(0, 0.15f, tp);  // fade in from the cloud
-        const int16_t px = ox + (int16_t)x, py = oy + (int16_t)y;
-        const CRGB c = mixWhite(colorAt(px, py), (uint8_t)(120 * sinf(e * PI)));
-        splat(ox + x, oy + y, c, (uint8_t)a);
+        splat(ox + x, oy + y, (uint8_t)(120 * sinf(e * PI)), (uint8_t)a);
       }
       break;
     }
@@ -559,8 +599,7 @@ void ClockOverlay::renderSlot(Slot& slot, int16_t ox, int16_t oy, uint32_t now) 
         const Particle& pt = slot.parts[k];
         const float lp = p - pt.delay;
         if (lp < 0) {
-          const int16_t px = ox + (int16_t)pt.sx, py = oy + (int16_t)pt.sy;
-          plot(px, py, colorAt(px, py), 255);
+          plot(ox + (int16_t)pt.sx, oy + (int16_t)pt.sy, 0, 255);
           continue;
         }
         const float t = lp * slot.duration / 1000.0f;
@@ -569,8 +608,7 @@ void ClockOverlay::renderSlot(Slot& slot, int16_t ox, int16_t oy, uint32_t now) 
         const float a = 255 * (1 - smoothstep(0.15f, 0.75f, lp));
         if (a < 2) continue;
         const uint8_t hot = (uint8_t)(255 * (1 - smoothstep(0, 0.25f, lp)));
-        const CRGB c = mixWhite(colorAt(ox + (int16_t)x, oy + (int16_t)y), hot);
-        splat(ox + x, oy + y, c, (uint8_t)a);
+        splat(ox + x, oy + y, hot, (uint8_t)a);
       }
       // Scan the new digit in from the top with a bright leading edge.
       if (p > 0.3f) {
@@ -580,7 +618,7 @@ void ClockOverlay::renderSlot(Slot& slot, int16_t ox, int16_t oy, uint32_t now) 
         if (p < 0.9f) {
           drawMask(g1, ox, oy, 255, edge, edge, 255);
           for (int16_t i = -1; i <= digitW; i++) {
-            plot(ox + i, edge, CRGB(255, 255, 255), 50);
+            plot(ox + i, edge, 255, 50);
           }
         } else {
           drawMask(g1, ox, oy, 255, edge, oy + digitH);
@@ -621,16 +659,13 @@ void ClockOverlay::renderColon(uint32_t now, bool synced) {
     for (int16_t y = 0; y < thick; y++)
       for (int16_t x = 0; x < thick; x++) {
         const int16_t px = dotX[d] + x, py = dotY[d] + y;
-        plot(px, py, colorAt(px, py), (dotMask[y * thick + x] * a) >> 8);
+        plot(px, py, 0, (dotMask[y * thick + x] * a) >> 8);
       }
 }
 
 void ClockOverlay::renderMeridiem(bool pm) {
   auto put = [&](int16_t x, int16_t y, uint8_t level) {
-    if (!level) return;
-    CRGB c = colorAt(x, originY + digitsH);
-    c.nscale8(225);
-    plot(x, meridiemY + y, c, level == 1 ? 225 : 90);
+    if (level) plot(x, meridiemY + y, 0, level == 1 ? 200 : 80);
   };
   const uint8_t (*first)[4] = pm ? kGlyphP : kGlyphA;
   for (int y = 0; y < 5; y++) {
@@ -650,23 +685,19 @@ void ClockOverlay::applyGlint(uint32_t now) {
   const float g = from + (to - from) * easeInOutCubic(q);
   for (int16_t y = dirtyY0; y <= dirtyY1; y++)
     for (int16_t x = dirtyX0; x <= dirtyX1; x++) {
-      uint8_t* p = ovl + ((size_t)y * viewW + x) * 4;
-      if (!p[3]) continue;
+      uint8_t* p = ovl + ((size_t)(y - boxY0) * boxW + (x - boxX0)) * 2;
+      if (!p[0]) continue;
       const float d = fabsf(x + (y - originY) * 0.5f - g);
       if (d >= 2.5f) continue;
       const uint8_t k = (uint8_t)(200 * (1 - d / 2.5f));
-      // Premultiplied white is (a, a, a).
-      p[0] += ((p[3] - min(p[0], p[3])) * k) >> 8;
-      p[1] += ((p[3] - min(p[1], p[3])) * k) >> 8;
-      p[2] += ((p[3] - min(p[2], p[3])) * k) >> 8;
+      p[1] += ((255 - p[1]) * k) >> 8;
     }
 }
 
 // ---------------------------------------------------------------------------
 // Frame
 
-CRGB* ClockOverlay::bgPixel(int16_t x, int16_t y) {
-  GFX_Layer* layer = matrix->background;
+CRGB* ClockOverlay::layerPixel(GFX_Layer* layer, int16_t x, int16_t y) {
   int16_t bx = x, by = y;
 #ifdef PANEL_AURA
   panelVisualToBuffer(x, y, matrix->getRotation(), matrix->getBufferWidth(),
@@ -678,15 +709,17 @@ CRGB* ClockOverlay::bgPixel(int16_t x, int16_t y) {
   return &layer->pixels->data[by][bx];
 }
 
-void ClockOverlay::compose() {
-  if (!matrix->background || !ensureLayout()) return;
+void ClockOverlay::compose(GFX_Layer* target, GFX_Layer* under) {
+  if (!target || !ensureLayout()) return;
   const auto& cfg = stateManager->getState()->settings.clock;
   const uint32_t now = millis();
+  hasSaved = false;
 
   // Wipe what the previous frame drew.
   if (dirtyX1 >= dirtyX0) {
+    const size_t rowBytes = (size_t)(dirtyX1 - dirtyX0 + 1) * 2;
     for (int16_t y = dirtyY0; y <= dirtyY1; y++) {
-      memset(ovl + ((size_t)y * viewW + dirtyX0) * 4, 0, (dirtyX1 - dirtyX0 + 1) * 4);
+      memset(ovl + ((size_t)(y - boxY0) * boxW + (dirtyX0 - boxX0)) * 2, 0, rowBytes);
     }
   }
   dirtyX0 = viewW;
@@ -700,7 +733,7 @@ void ClockOverlay::compose() {
 
   struct tm t;
   const bool synced = TimeService::getInstance().getLocalTime(t);
-  int8_t target[4] = {kGlyphDash, kGlyphDash, kGlyphDash, kGlyphDash};
+  int8_t target4[4] = {kGlyphDash, kGlyphDash, kGlyphDash, kGlyphDash};
   bool pm = false;
   if (synced) {
     int hour = t.tm_hour;
@@ -711,10 +744,10 @@ void ClockOverlay::compose() {
     }
     // Row layout drops the leading zero in 12h ( 9:41); stacked keeps it (09
     // over 41) so the hour row stays a balanced pair.
-    target[0] = (!cfg.format24h && hour < 10 && !stacked) ? kGlyphBlank : hour / 10;
-    target[1] = hour % 10;
-    target[2] = t.tm_min / 10;
-    target[3] = t.tm_min % 10;
+    target4[0] = (!cfg.format24h && hour < 10 && !stacked) ? kGlyphBlank : hour / 10;
+    target4[1] = hour % 10;
+    target4[2] = t.tm_min / 10;
+    target4[3] = t.tm_min % 10;
     if (t.tm_sec != lastSecond) {
       lastSecond = t.tm_sec;
       lastSecondMs = now;
@@ -723,9 +756,9 @@ void ClockOverlay::compose() {
 
   frameEffect = -1;
   for (int i = 0; i < 4; i++) {
-    if (slots[i].cur != target[i]) {
+    if (slots[i].cur != target4[i]) {
       const bool intro = slots[i].cur < 0;
-      beginTransition(slots[i], slots[i].cur, target[i], now);
+      beginTransition(slots[i], slots[i].cur, target4[i], now);
       if (i == 3 && synced && !intro) glintStart = now + slots[i].duration;
     }
   }
@@ -738,59 +771,80 @@ void ClockOverlay::compose() {
   if (showMeridiem && synced) renderMeridiem(pm);
   if (dirtyX1 < dirtyX0) return;
   applyGlint(now);
+  prepareColors();
 
-  // Blend into the background layer, saving what was there.
+  // Blend into the target layer.
   const bool outline = cfg.outline;
-  const int16_t x0 = max<int16_t>(0, dirtyX0 - 1), x1 = min<int16_t>(viewW - 1, dirtyX1 + 1);
-  const int16_t y0 = max<int16_t>(0, dirtyY0 - 1), y1 = min<int16_t>(viewH - 1, dirtyY1 + 1);
+  const bool preserve = under == nullptr;
+  const int16_t x0 = max<int16_t>(boxX0, dirtyX0 - 1), x1 = min<int16_t>(boxX0 + boxW - 1, dirtyX1 + 1);
+  const int16_t y0 = max<int16_t>(boxY0, dirtyY0 - 1), y1 = min<int16_t>(boxY0 + boxH - 1, dirtyY1 + 1);
   const int16_t rw = x1 - x0 + 1;
-  savedX0 = x0;
-  savedY0 = y0;
-  savedX1 = x1;
-  savedY1 = y1;
-  hasSaved = true;
+  auto coverAt = [&](int16_t x, int16_t y) -> uint16_t {
+    return ovl[((size_t)(y - boxY0) * boxW + (x - boxX0)) * 2];
+  };
 
   for (int16_t y = y0; y <= y1; y++) {
+    const uint8_t* row = ovl + ((size_t)(y - boxY0) * boxW) * 2;
     for (int16_t x = x0; x <= x1; x++) {
-      CRGB* bg = bgPixel(x, y);
-      CRGB& keep = saved[(size_t)(y - y0) * rw + (x - x0)];
-      if (!bg) continue;
-      keep = *bg;
-      const uint8_t* o = ovl + ((size_t)y * viewW + x) * 4;
-      uint16_t cover = o[3];
+      const uint8_t* o = row + (size_t)(x - boxX0) * 2;
+      const uint16_t a = o[0];
+      uint16_t cover = a;
       if (outline) {
         // One-pixel black border: dilate coverage (diagonals a bit softer).
+        // Squared so solid strokes get a full border while faint particle
+        // splats only darken a little.
         for (int dy = -1; dy <= 1; dy++) {
           const int16_t ny = y + dy;
-          if (ny < 0 || ny >= viewH) continue;
+          if (ny < boxY0 || ny >= boxY0 + boxH) continue;
           for (int dx = -1; dx <= 1; dx++) {
             const int16_t nx = x + dx;
-            if ((!dx && !dy) || nx < 0 || nx >= viewW) continue;
-            uint16_t a = ovl[((size_t)ny * viewW + nx) * 4 + 3];
-            // Squared so solid strokes get a full border while faint
-            // particle splats only darken a little.
-            a = (a * a) >> 8;
-            if (dx && dy) a = (a * 190) >> 8;
-            if (a > cover) cover = a;
+            if ((!dx && !dy) || nx < boxX0 || nx >= boxX0 + boxW) continue;
+            uint16_t n = coverAt(nx, ny);
+            n = (n * n) >> 8;
+            if (dx && dy) n = (n * 190) >> 8;
+            if (n > cover) cover = n;
           }
         }
       }
+      CRGB* px = layerPixel(target, x, y);
+      if (!px) continue;
+      // restore() writes back the whole rectangle, so save every pixel.
+      if (preserve) saved[(size_t)(y - y0) * rw + (x - x0)] = *px;
       if (!cover) continue;
-      const uint16_t inv = 255 - cover;
-      bg->r = satAdd8((bg->r * inv) / 255, o[0]);
-      bg->g = satAdd8((bg->g * inv) / 255, o[1]);
-      bg->b = satAdd8((bg->b * inv) / 255, o[2]);
+
+      CRGB base = *px;
+      if (under && !base.r && !base.g && !base.b) {
+        const CRGB* u = layerPixel(under, x, y);
+        if (u) base = *u;
+      }
+      CRGB c = colorAt(x, y);
+      if (o[1]) c = mixWhite(c, o[1]);
+      const uint16_t keep = 256 - cover;
+      CRGB out(satAdd8((base.r * keep) >> 8, (c.r * a) >> 8),
+               satAdd8((base.g * keep) >> 8, (c.g * a) >> 8),
+               satAdd8((base.b * keep) >> 8, (c.b * a) >> 8));
+      // The foreground treats pure black as see-through; keep the border.
+      if (under && !out.r && !out.g && !out.b) out.b = 1;
+      *px = out;
     }
+  }
+  if (preserve) {
+    savedLayer = target;
+    savedX0 = x0;
+    savedY0 = y0;
+    savedX1 = x1;
+    savedY1 = y1;
+    hasSaved = true;
   }
 }
 
 void ClockOverlay::restore() {
-  if (!hasSaved) return;
+  if (!hasSaved || !savedLayer) return;
   const int16_t rw = savedX1 - savedX0 + 1;
   for (int16_t y = savedY0; y <= savedY1; y++) {
     for (int16_t x = savedX0; x <= savedX1; x++) {
-      CRGB* bg = bgPixel(x, y);
-      if (bg) *bg = saved[(size_t)(y - savedY0) * rw + (x - savedX0)];
+      CRGB* px = layerPixel(savedLayer, x, y);
+      if (px) *px = saved[(size_t)(y - savedY0) * rw + (x - savedX0)];
     }
   }
   hasSaved = false;

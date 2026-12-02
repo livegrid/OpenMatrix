@@ -129,6 +129,7 @@ void StateManager::serialize(String& buffer, bool settings_only) {
   clock["color"] = _state.settings.clock.color;
   clock["layout"] = _state.settings.clock.layout;
   clock["meridiem"] = _state.settings.clock.meridiem;
+  clock["customColor"] = _state.settings.clock.customColor;
 
   serializeJson(json, buffer);
   // Clear JSON
@@ -297,6 +298,7 @@ void StateManager::restore() {
   _state.settings.clock.color = clock["color"] | DEFAULT_CLOCK_COLOR;
   _state.settings.clock.layout = clock["layout"] | DEFAULT_CLOCK_LAYOUT;
   _state.settings.clock.meridiem = clock["meridiem"] | DEFAULT_CLOCK_MERIDIEM;
+  _state.settings.clock.customColor = clock["customColor"] | (uint32_t)DEFAULT_CLOCK_CUSTOM_COLOR;
 
   // Free memory
   json.clear();
@@ -394,6 +396,7 @@ void StateManager::setDefaultState() {
     _state.settings.clock.color = DEFAULT_CLOCK_COLOR;
     _state.settings.clock.layout = DEFAULT_CLOCK_LAYOUT;
     _state.settings.clock.meridiem = DEFAULT_CLOCK_MERIDIEM;
+    _state.settings.clock.customColor = DEFAULT_CLOCK_CUSTOM_COLOR;
 }
 
 void StateManager::startPeriodicSave() {
