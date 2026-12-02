@@ -67,8 +67,34 @@ const state = {
             timeout: 5000,
             udp_enabled: true,
             udp_port: 4510,
-        }
+        },
+        clock: {
+            enabled: true,
+            format24h: true,
+            outline: true,
+            autoTimezone: true,
+            timezone: 'Europe/Berlin',
+            posix: 'CET-1CEST,M3.5.0,M10.5.0/3',
+            effect: 0,
+            position: 1,
+            size: 2,
+            color: 0,
+            layout: 0,
+            meridiem: true,
+            customColor: '#40C8FF',
+        },
     },
+};
+
+const mockTimezones = {
+    'UTC': 'UTC0',
+    'Europe/Berlin': 'CET-1CEST,M3.5.0,M10.5.0/3',
+    'Europe/London': 'GMT0BST,M3.5.0/1,M10.5.0',
+    'America/New_York': 'EST5EDT,M3.2.0,M11.1.0',
+    'America/Los_Angeles': 'PST8PDT,M3.2.0,M11.1.0',
+    'Asia/Kolkata': 'IST-5:30',
+    'Asia/Tokyo': 'JST-9',
+    'Australia/Sydney': 'AEST-10AEDT,M10.1.0,M4.1.0/3',
 };
 
 const images = [
@@ -102,6 +128,50 @@ const images = [
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export default [
+    {
+        url: '/openmatrix/clock',
+        method: 'get',
+        response: () => {
+            const d = new Date();
+            const local = new Intl.DateTimeFormat('sv-SE', {
+                timeZone: state.settings.clock.timezone,
+                year: 'numeric', month: '2-digit', day: '2-digit',
+                hour: '2-digit', minute: '2-digit', second: '2-digit',
+            }).format(d);
+            return {
+                synced: true, ntpSynced: true, wifi: true,
+                epoch: Math.floor(d.getTime() / 1000), lastSync: 0,
+                local, abbrev: '',
+                timezone: state.settings.clock.timezone,
+                posix: state.settings.clock.posix,
+                autoTimezone: state.settings.clock.autoTimezone,
+                detect: state.settings.clock.autoTimezone ? 'ok' : 'idle',
+                detectSource: 'ip-api.com',
+            };
+        }
+    },
+    {
+        url: '/openmatrix/clock/timezones',
+        method: 'get',
+        response: () => Object.keys(mockTimezones),
+    },
+    {
+        url: '/openmatrix/settings/clock',
+        method: 'post',
+        timeout: 300,
+        response: ({ body }) => {
+            const clock = state.settings.clock;
+            const { detect, ...changes } = body;
+            if (changes.autoTimezone === false && changes.timezone) {
+                if (!mockTimezones[changes.timezone]) {
+                    return { message: 'Unknown timezone' };
+                }
+                changes.posix = mockTimezones[changes.timezone];
+            }
+            Object.assign(clock, changes);
+            return clock;
+        }
+    },
     {
         url: '/openmatrix/state',
         method: 'get',

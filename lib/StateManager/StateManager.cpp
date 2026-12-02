@@ -115,6 +115,22 @@ void StateManager::serialize(String& buffer, bool settings_only) {
   settings["scheduler"]["darkHysteresisLux"] = _state.settings.scheduler.darkHysteresisLux;
   settings["scheduler"]["darkStabilitySeconds"] = _state.settings.scheduler.darkStabilitySeconds;
 
+  // Clock
+  JsonObject clock = settings["clock"].to<JsonObject>();
+  clock["enabled"] = _state.settings.clock.enabled;
+  clock["format24h"] = _state.settings.clock.format24h;
+  clock["outline"] = _state.settings.clock.outline;
+  clock["autoTimezone"] = _state.settings.clock.autoTimezone;
+  clock["timezone"] = _state.settings.clock.timezone;
+  clock["posix"] = _state.settings.clock.posix;
+  clock["effect"] = _state.settings.clock.effect;
+  clock["position"] = _state.settings.clock.position;
+  clock["size"] = _state.settings.clock.size;
+  clock["color"] = _state.settings.clock.color;
+  clock["layout"] = _state.settings.clock.layout;
+  clock["meridiem"] = _state.settings.clock.meridiem;
+  clock["customColor"] = _state.settings.clock.customColor;
+
   serializeJson(json, buffer);
   // Clear JSON
   json.clear();
@@ -268,6 +284,22 @@ void StateManager::restore() {
   _state.settings.scheduler.darkHysteresisLux = settings["scheduler"]["darkHysteresisLux"] | DEFAULT_SCHED_DARK_HYSTERESIS_LUX;
   _state.settings.scheduler.darkStabilitySeconds = settings["scheduler"]["darkStabilitySeconds"] | DEFAULT_SCHED_DARK_STABILITY_SECONDS;
 
+  // Clock
+  JsonObject clock = settings["clock"];
+  _state.settings.clock.enabled = clock["enabled"] | DEFAULT_CLOCK_ENABLED;
+  _state.settings.clock.format24h = clock["format24h"] | DEFAULT_CLOCK_FORMAT_24H;
+  _state.settings.clock.outline = clock["outline"] | DEFAULT_CLOCK_OUTLINE;
+  _state.settings.clock.autoTimezone = clock["autoTimezone"] | DEFAULT_CLOCK_AUTO_TZ;
+  _state.settings.clock.timezone = clock["timezone"] | DEFAULT_CLOCK_TIMEZONE;
+  _state.settings.clock.posix = clock["posix"] | DEFAULT_CLOCK_POSIX;
+  _state.settings.clock.effect = clock["effect"] | DEFAULT_CLOCK_EFFECT;
+  _state.settings.clock.position = clock["position"] | DEFAULT_CLOCK_POSITION;
+  _state.settings.clock.size = clock["size"] | DEFAULT_CLOCK_SIZE;
+  _state.settings.clock.color = clock["color"] | DEFAULT_CLOCK_COLOR;
+  _state.settings.clock.layout = clock["layout"] | DEFAULT_CLOCK_LAYOUT;
+  _state.settings.clock.meridiem = clock["meridiem"] | DEFAULT_CLOCK_MERIDIEM;
+  _state.settings.clock.customColor = clock["customColor"] | (uint32_t)DEFAULT_CLOCK_CUSTOM_COLOR;
+
   // Free memory
   json.clear();
 
@@ -350,6 +382,21 @@ void StateManager::setDefaultState() {
     _state.settings.scheduler.darkThresholdLux = DEFAULT_SCHED_DARK_THRESHOLD_LUX;
     _state.settings.scheduler.darkHysteresisLux = DEFAULT_SCHED_DARK_HYSTERESIS_LUX;
     _state.settings.scheduler.darkStabilitySeconds = DEFAULT_SCHED_DARK_STABILITY_SECONDS;
+
+    // Clock
+    _state.settings.clock.enabled = DEFAULT_CLOCK_ENABLED;
+    _state.settings.clock.format24h = DEFAULT_CLOCK_FORMAT_24H;
+    _state.settings.clock.outline = DEFAULT_CLOCK_OUTLINE;
+    _state.settings.clock.autoTimezone = DEFAULT_CLOCK_AUTO_TZ;
+    _state.settings.clock.timezone = DEFAULT_CLOCK_TIMEZONE;
+    _state.settings.clock.posix = DEFAULT_CLOCK_POSIX;
+    _state.settings.clock.effect = DEFAULT_CLOCK_EFFECT;
+    _state.settings.clock.position = DEFAULT_CLOCK_POSITION;
+    _state.settings.clock.size = DEFAULT_CLOCK_SIZE;
+    _state.settings.clock.color = DEFAULT_CLOCK_COLOR;
+    _state.settings.clock.layout = DEFAULT_CLOCK_LAYOUT;
+    _state.settings.clock.meridiem = DEFAULT_CLOCK_MERIDIEM;
+    _state.settings.clock.customColor = DEFAULT_CLOCK_CUSTOM_COLOR;
 }
 
 void StateManager::startPeriodicSave() {

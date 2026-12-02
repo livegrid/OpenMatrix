@@ -489,3 +489,40 @@ export const resetFactory = async () => {
   );
   return response;
 };
+
+// Clock: partial updates apply immediately; the device replies with the
+// resolved settings (e.g. the POSIX rule for a manually picked timezone).
+export const updateClockSettings = async (changes) => {
+  const response = await fetchWithTimeout(`${API_URL}/openmatrix/settings/clock`, {
+    method: "POST",
+    timeout: 3000,
+    retries: 0,
+    body: JSON.stringify(changes),
+  });
+  if (response.status === 200) {
+    const clock = await response.json();
+    state.set({
+      ...get(state),
+      settings: {
+        ...get(state)?.settings,
+        clock,
+      },
+    });
+  }
+  return response;
+};
+
+export const fetchClockStatus = async () => {
+  const response = await fetchWithTimeout(`${API_URL}/openmatrix/clock`, {
+    timeout: 3000,
+    retries: 0,
+  });
+  return response.json();
+};
+
+export const fetchTimezones = async () => {
+  const response = await fetchWithTimeout(`${API_URL}/openmatrix/clock/timezones`, {
+    timeout: 5000,
+  });
+  return response.json();
+};

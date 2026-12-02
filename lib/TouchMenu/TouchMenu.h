@@ -32,6 +32,7 @@ class TouchMenu {
   bool touch3detected = false;
 
   bool showBrightnessControl = false;
+  bool showClockControl = false;
   bool manualBrightnessAdjustment = false;
 
   CRGB activeColor = CRGB(255, 255, 255);
@@ -63,6 +64,9 @@ class TouchMenu {
   void displayWiFiInfo();
   void displayConfirmation(const char* message);
   void displayBrightnessControl();
+  void displayClockControl();
+  uint8_t clockMenuItemCount() const;
+  void handleClockMenuTap(uint8_t pin);
 
  public:
   TouchMenu(Matrix* matrix, StateManager* stateManager, WebServerManager* webServerManager, Aquarium* aquarium = nullptr, long touchThreshold = 10000);

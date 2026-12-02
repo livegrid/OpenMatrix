@@ -1,4 +1,6 @@
 #include "WebServerManager.h"
+#include "TimeService.h"
+#include "ClockOverlay.h"
 
 WebServerManager::WebServerManager(Matrix* matrix, EffectManager* effectManager,
                                    ImageDraw* imageDraw, StateManager* stateManager,
@@ -286,6 +288,8 @@ void WebServerManager::setupInterface() {
     stateManager->save();
   });
 
+  setupClockRoutes();
+
   interface.onNetworkReset([this]() {
     log_i("[*] Resetting network");
     nw.reset();
@@ -332,4 +336,115 @@ void WebServerManager::startServer() {
   } else {
     log_w("OpenMatrix is not configured yet! Please connect to LiveGrid AP and setup your device.");
   }
+}
+
+// Clock -----------------------------------------------------------------
+//   GET  /openmatrix/clock            live status (time, sync, timezone)
+//   POST /openmatrix/settings/clock   partial update, replies with settings
+//   GET  /openmatrix/clock/timezones  IANA names the firmware can map
+
+void WebServerManager::sendClockSettings() {
+  JsonDocument doc;
+  const auto& c = stateManager->getState()->settings.clock;
+  doc["enabled"] = c.enabled;
+  doc["format24h"] = c.format24h;
+  doc["outline"] = c.outline;
+  doc["autoTimezone"] = c.autoTimezone;
+  doc["timezone"] = c.timezone;
+  doc["posix"] = c.posix;
+  doc["effect"] = c.effect;
+  doc["position"] = c.position;
+  doc["size"] = c.size;
+  doc["color"] = c.color;
+  doc["layout"] = c.layout;
+  doc["meridiem"] = c.meridiem;
+  char hex[8];
+  snprintf(hex, sizeof(hex), "#%06lX", (unsigned long)(c.customColor & 0xFFFFFF));
+  doc["customColor"] = hex;
+  String body;
+  serializeJson(doc, body);
+  server.send(200, "application/json", body);
+}
+
+void WebServerManager::setupClockRoutes() {
+  server.on("/openmatrix/clock", HTTP_GET, [this]() {
+    String body;
+    TimeService::getInstance().statusJson(body);
+    server.send(200, "application/json", body);
+  });
+
+  server.on("/openmatrix/clock/timezones", HTTP_GET, [this]() {
+    // ~430 names; stream them so we never hold the whole list in RAM.
+    server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    server.sendHeader("Cache-Control", "max-age=86400");
+    server.send(200, "application/json", "[");
+    String chunk;
+    chunk.reserve(1100);
+    const size_t count = TimeService::timezoneCount();
+    for (size_t i = 0; i < count; i++) {
+      if (i) chunk += ',';
+      chunk += '"';
+      chunk += TimeService::timezoneName(i);
+      chunk += '"';
+      if (chunk.length() > 1000) {
+        server.sendContent(chunk);
+        chunk = "";
+      }
+    }
+    chunk += ']';
+    server.sendContent(chunk);
+    server.sendContent("");
+  });
+
+  server.on("/openmatrix/settings/clock", HTTP_POST, [this]() {
+    JsonDocument json;
+    if (deserializeJson(json, server.arg("plain")) != DeserializationError::Ok) {
+      server.send(400, "application/json", "{\"message\":\"Invalid JSON\"}");
+      return;
+    }
+    auto& c = stateManager->getState()->settings.clock;
+    TimeService& ts = TimeService::getInstance();
+
+    // Validate the manual zone before touching anything else.
+    const bool autoTz = json["autoTimezone"].is<bool>() ? json["autoTimezone"].as<bool>()
+                                                        : c.autoTimezone;
+    const char* zone = json["timezone"].is<const char*>() ? json["timezone"].as<const char*>()
+                                                          : nullptr;
+    if (!autoTz && zone && !TimeService::lookupPosix(zone)) {
+      server.send(400, "application/json", "{\"message\":\"Unknown timezone\"}");
+      return;
+    }
+
+    if (json["enabled"].is<bool>()) c.enabled = json["enabled"];
+    if (json["format24h"].is<bool>()) c.format24h = json["format24h"];
+    if (json["outline"].is<bool>()) c.outline = json["outline"];
+    if (json["meridiem"].is<bool>()) c.meridiem = json["meridiem"];
+    if (json["effect"].is<uint8_t>()) c.effect = min<uint8_t>(json["effect"].as<uint8_t>(), CLOCK_EFFECT_RANDOM);
+    if (json["position"].is<uint8_t>()) c.position = min<uint8_t>(json["position"].as<uint8_t>(), CLOCK_POS_BOTTOM);
+    if (json["size"].is<uint8_t>()) c.size = min<uint8_t>(json["size"].as<uint8_t>(), CLOCK_SIZE_XL);
+    if (json["color"].is<uint8_t>()) c.color = min<uint8_t>(json["color"].as<uint8_t>(), CLOCK_COLOR_CUSTOM);
+    if (json["customColor"].is<const char*>()) {
+      // "#RRGGBB"
+      const char* hex = json["customColor"].as<const char*>();
+      if (hex[0] == '#' && strlen(hex) == 7) {
+        char* end = nullptr;
+        const unsigned long v = strtoul(hex + 1, &end, 16);
+        if (end && *end == '\0') c.customColor = v & 0xFFFFFF;
+      }
+    }
+    if (json["layout"].is<uint8_t>()) c.layout = min<uint8_t>(json["layout"].as<uint8_t>(), CLOCK_LAYOUT_STACKED);
+
+    const bool wasAuto = c.autoTimezone;
+    c.autoTimezone = autoTz;
+    if (!autoTz && zone) {
+      ts.setTimezoneByName(zone);
+    }
+    if (autoTz && (!wasAuto || (json["detect"] | false))) {
+      ts.requestTimezoneDetect();
+    }
+    stateManager->save();
+    log_i("[Clock] Settings updated: enabled=%d 24h=%d tz=%s (%s)", c.enabled,
+          c.format24h, c.timezone.c_str(), c.autoTimezone ? "auto" : "manual");
+    sendClockSettings();
+  });
 }
