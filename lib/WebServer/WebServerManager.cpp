@@ -1,4 +1,5 @@
 #include "WebServerManager.h"
+#include "OtaDisplay.h"
 
 WebServerManager::WebServerManager(Matrix* matrix, EffectManager* effectManager,
                                    ImageDraw* imageDraw, StateManager* stateManager,
@@ -305,6 +306,7 @@ void WebServerManager::startServer() {
   log_i("[*] Attaching ElegantOTA");
   ElegantOTA.onStart([this]() {
     log_i("[OTA] Starting update — suspending background tasks");
+    OtaDisplay::get().begin();
     if (taskManager) {
       taskManager->suspendTask("TOFTask");
       taskManager->suspendTask("MQTTTask");
@@ -315,6 +317,7 @@ void WebServerManager::startServer() {
   });
   ElegantOTA.onEnd([this](bool success) {
     log_i("[OTA] Update finished: %s", success ? "SUCCESS" : "FAILED");
+    OtaDisplay::get().end(success);
     if (!success && taskManager) {
       taskManager->resumeTask("TOFTask");
       taskManager->resumeTask("MQTTTask");
@@ -322,6 +325,11 @@ void WebServerManager::startServer() {
       taskManager->resumeTask("TouchTask");
       taskManager->resumeTask("DebugMonitor");
     }
+  });
+  // The library's "final" is bytes so far with this server; the request's
+  // Content-Length (file plus a few hundred bytes of multipart) gives a total.
+  ElegantOTA.onProgress([this](size_t current, size_t) {
+    OtaDisplay::get().progress(current, server.clientContentLength());
   });
   ElegantOTA.begin(&server);
 

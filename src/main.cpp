@@ -70,6 +70,8 @@ ImageDraw imageDraw(&matrix);
 #include "TextDraw.h"
 TextDraw textDraw(&matrix);
 
+#include "OtaDisplay.h"
+
 #ifdef WIFI_ENABLED
 WebServerManager webServerManager(&matrix, &effectManager, &imageDraw,
                                   &stateManager, &taskManager);
@@ -170,7 +172,8 @@ void displayTask(void* parameter) {
     esp_task_wdt_reset();
     unsigned long currentTime = millis();
 
-    if (stateManager.getState()->power) {
+    // An OTA update takes over the panel, even when it is switched off.
+    if (stateManager.getState()->power || OtaDisplay::get().isActive()) {
       const int64_t frameStartUs = esp_timer_get_time();
       if (currentMode != stateManager.getState()->mode) {
         if (currentMode == OpenMatrixMode::IMAGE) {
@@ -201,7 +204,10 @@ void displayTask(void* parameter) {
         aquarium.startDemo();
       }
 
-      if (touchMenu.isMenuOpen()) {
+      if (OtaDisplay::get().isActive()) {
+        OtaDisplay::get().render(&matrix);
+        matrix.background->display();
+      } else if (touchMenu.isMenuOpen()) {
         touchMenu.displayMenu();
 #if defined(VL53L8CX_ENABLED) && defined(TOF_DEBUG_VIEW)
       } else if (tofSensor.isActive()) {
