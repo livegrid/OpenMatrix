@@ -286,6 +286,22 @@ void WebServerManager::setupInterface() {
     stateManager->save();
   });
 
+  // CO2 indicator: POST /openmatrix/settings/co2indicator {"enabled": bool}
+  server.on("/openmatrix/settings/co2indicator", HTTP_POST, [this]() {
+    JsonDocument json;
+    if (deserializeJson(json, server.arg("plain")) != DeserializationError::Ok ||
+        !json["enabled"].is<bool>()) {
+      server.send(400, "application/json", "{\"message\":\"Invalid JSON\"}");
+      return;
+    }
+    stateManager->getState()->settings.co2Indicator.enabled = json["enabled"].as<bool>();
+    stateManager->save();
+    log_i("CO2 indicator %s", stateManager->getState()->settings.co2Indicator.enabled ? "on" : "off");
+    server.send(200, "application/json",
+                stateManager->getState()->settings.co2Indicator.enabled ? "{\"enabled\":true}"
+                                                                         : "{\"enabled\":false}");
+  });
+
   interface.onNetworkReset([this]() {
     log_i("[*] Resetting network");
     nw.reset();

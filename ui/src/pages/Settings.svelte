@@ -11,6 +11,7 @@
   import HassSettings from "@/components/HassSettings.svelte";
   import SchedulerSettings from "@/components/SchedulerSettings.svelte";
   import SensorCalibration from "@/components/SensorCalibration.svelte";
+  import CO2IndicatorSettings from "@/components/CO2IndicatorSettings.svelte";
 
   let loading = true;
   let networkResetLoading = false;
@@ -90,6 +91,7 @@
   </div>
 {:else}
   <div class="flex flex-col gap-4">
+    <CO2IndicatorSettings />
     <MQTTSettings initialValues={initialValues?.mqtt} />
     <DMXSettings initialValues={initialValues?.edmx} />
     <HassSettings initialValues={initialValues?.hass} />

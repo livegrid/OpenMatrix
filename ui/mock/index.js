@@ -67,7 +67,10 @@ const state = {
             timeout: 5000,
             udp_enabled: true,
             udp_port: 4510,
-        }
+        },
+        co2Indicator: {
+            enabled: true,
+        },
     },
 };
 
@@ -269,6 +272,14 @@ export default [
                     message: 'OK'
                 }
             };
+        }
+    },
+    {
+        url: '/openmatrix/settings/co2indicator',
+        method: 'post',
+        response: ({ body }) => {
+            state.settings.co2Indicator = { enabled: !!body.enabled };
+            return state.settings.co2Indicator;
         }
     },
     {
