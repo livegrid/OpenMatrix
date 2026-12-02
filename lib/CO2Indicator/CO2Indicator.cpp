@@ -63,9 +63,10 @@ void CO2Indicator::draw(GFX_Layer* target, bool foreground) {
 
   const int16_t W = matrix->getXResolution();
   const int16_t H = matrix->getYResolution();
-  const int16_t side = constrain((int)lroundf(min(W, H) / 13.0f), 3, kMaxSide - 2);
-  // Square plus a 1 px black border, inset 1 px from the panel edge.
-  const int16_t outer = side + 2;
+  // About 1/20 of the panel: 4 px on 78x78, 3 px on 64x64.
+  const int16_t side = constrain((int)lroundf(min(W, H) / 20.0f), 3, kMaxSide - 2);
+  // Plain square, inset 1 px from the top and right edges.
+  const int16_t outer = side;
   const int16_t ox = W - 1 - outer;
   const int16_t oy = 1;
 
@@ -99,20 +100,14 @@ void CO2Indicator::draw(GFX_Layer* target, bool foreground) {
     level = 0.78f + 0.22f * sinf(now * (2 * PI / period));
   }
 
-  const CRGB edge = foreground ? CRGB(0, 0, 1) : CRGB(0, 0, 0);
   for (int16_t y = 0; y < outer; y++) {
     for (int16_t x = 0; x < outer; x++) {
       CRGB* px = pixelAt(target, ox + x, oy + y);
       if (!px) continue;
       if (!foreground) saved[y * kMaxSide + x] = *px;
-      const bool border = x == 0 || y == 0 || x == outer - 1 || y == outer - 1;
-      if (border) {
-        *px = edge;
-        continue;
-      }
-      // Soften the square's corners a little.
-      const bool corner = (x == 1 || x == outer - 2) && (y == 1 || y == outer - 2);
-      const float l = level * (corner && side > 3 ? 0.55f : 1.0f);
+      // Soften the corners only when the square is big enough to stay square.
+      const bool corner = (x == 0 || x == outer - 1) && (y == 0 || y == outer - 1);
+      const float l = level * (corner && side >= 6 ? 0.55f : 1.0f);
       CRGB c((uint8_t)(curR * l), (uint8_t)(curG * l), (uint8_t)(curB * l));
       if (foreground && !c.r && !c.g && !c.b) c.b = 1;
       *px = c;

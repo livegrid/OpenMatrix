@@ -5,14 +5,14 @@
 
 #include "StateManager.h"
 
-// Small square "cue light" in the top-right corner whose colour follows the
-// CO2 reading: green at fresh air, through lime, yellow and orange, to red at
-// 2000 ppm and above. From 1400 ppm it breathes so it catches the eye. A
-// one-pixel black border keeps it readable over any scene.
+// Small square "cue light" (about 1/20 of the panel) in the top-right corner.
+// Its colour follows the CO2 reading: green at fresh air, through lime,
+// yellow and orange, to red at 2000 ppm and above. From 1400 ppm it breathes
+// so it catches the eye.
 //
 // draw() writes into a layer after the mode has drawn. In aquarium mode pass
 // the foreground (fish layer) with `foreground` set: pure black there is
-// transparent, so the border is written as (0,0,1). Otherwise pass the
+// transparent, so a dark pixel is written as (0,0,1). Otherwise pass the
 // background and call restore() once the frame is pushed, because GIF and
 // DMX modes only redraw part of it.
 class CO2Indicator {
@@ -27,7 +27,7 @@ class CO2Indicator {
   static CRGB colorForPpm(float ppm);
 
  private:
-  static constexpr int kMaxSide = 16;  // square + border, upper bound
+  static constexpr int kMaxSide = 16;  // square side, upper bound
 
   Matrix* matrix;
   StateManager* stateManager;

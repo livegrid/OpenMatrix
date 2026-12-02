@@ -58,7 +58,7 @@
 
   <div class="flex flex-row gap-x-3 justify-between items-center" title="A small square in the top-right corner of the display that changes colour with the CO2 level.">
     <div class="flex items-center gap-x-3">
-      <span class="inline-block h-4 w-4 rounded-[3px] ring-2 ring-black" style={`background:${ppm > 0 ? colorFor(ppm) : "rgb(70,70,70)"}`}></span>
+      <span class="inline-block h-3.5 w-3.5 rounded-[2px]" style={`background:${ppm > 0 ? colorFor(ppm) : "rgb(70,70,70)"}`}></span>
       <div class="flex flex-col">
         <div class="truncate text-sm font-medium text-zinc-800 dark:text-zinc-300">Show CO2 light</div>
         <div class="text-xs text-zinc-500 dark:text-zinc-400">
