@@ -107,6 +107,13 @@ class ClockOverlay {
   int16_t originY = 0;
   int16_t digitsH = 0;  // height of the digit block (one row or two)
   int16_t dotX[2] = {0, 0}, dotY[2] = {0, 0};  // colon dots, top-left
+  int16_t slotPitch = 0;  // digitW + gap between the two digits of a pair
+  // Row layout with a one-digit hour ( 9:41) slides left by half a slot so
+  // the visible time stays centred; eased so 9:59 -> 10:00 glides.
+  float shiftX = 0;
+  int16_t sx = 0;  // shiftX rounded, applied to everything drawn this frame
+  bool introShift = true;
+  uint32_t lastShiftMs = 0;
   bool showMeridiem = false;
   int16_t meridiemX = 0, meridiemY = 0;
 

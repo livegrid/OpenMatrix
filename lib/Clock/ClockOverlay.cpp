@@ -156,6 +156,7 @@ bool ClockOverlay::isEnabled() const {
 }
 
 void ClockOverlay::reset() {
+  introShift = true;
   for (Slot& s : slots) {
     s.cur = -1;
     s.prev = -1;
@@ -222,6 +223,7 @@ bool ClockOverlay::ensureLayout() {
     stroke = max(2.0f, digitH * 0.13f);
     thick = max<int16_t>(2, lroundf(stroke * 1.1f));  // colon dot diameter
     gap = max<int16_t>(1, lroundf(digitW * 0.16f));
+    slotPitch = digitW + gap;
     if (stacked) {
       rowGap = max<int16_t>(4, lroundf(digitH * 0.2f));  // breathing room between rows
       totalW = 2 * digitW + gap;
@@ -658,7 +660,7 @@ void ClockOverlay::renderColon(uint32_t now, bool synced) {
   for (int d = 0; d < 2; d++)
     for (int16_t y = 0; y < thick; y++)
       for (int16_t x = 0; x < thick; x++) {
-        const int16_t px = dotX[d] + x, py = dotY[d] + y;
+        const int16_t px = dotX[d] + sx + x, py = dotY[d] + y;
         plot(px, py, 0, (dotMask[y * thick + x] * a) >> 8);
       }
 }
@@ -669,8 +671,8 @@ void ClockOverlay::renderMeridiem(bool pm) {
   };
   const uint8_t (*first)[4] = pm ? kGlyphP : kGlyphA;
   for (int y = 0; y < 5; y++) {
-    for (int x = 0; x < 4; x++) put(meridiemX + x, y, first[y][x]);
-    for (int x = 0; x < 5; x++) put(meridiemX + 5 + x, y, (kGlyphM[y] >> (4 - x)) & 1);
+    for (int x = 0; x < 4; x++) put(meridiemX + sx + x, y, first[y][x]);
+    for (int x = 0; x < 5; x++) put(meridiemX + sx + 5 + x, y, (kGlyphM[y] >> (4 - x)) & 1);
   }
 }
 
@@ -681,7 +683,7 @@ void ClockOverlay::applyGlint(uint32_t now) {
     glintStart = 0;
     return;
   }
-  const float from = slotX[0] - digitsH, to = slotX[3] + digitW + digitH;
+  const float from = slotX[0] + sx - digitsH, to = slotX[3] + sx + digitW + digitH;
   const float g = from + (to - from) * easeInOutCubic(q);
   for (int16_t y = dirtyY0; y <= dirtyY1; y++)
     for (int16_t x = dirtyX0; x <= dirtyX1; x++) {
@@ -766,7 +768,20 @@ void ClockOverlay::compose(GFX_Layer* target, GFX_Layer* under) {
   wasSynced = synced;
 
   baseHue = (uint8_t)(now / 230);
-  for (int i = 0; i < 4; i++) renderSlot(slots[i], slotX[i], slotY[i], now);
+  // Centre a one-digit hour in row layout. Snap on intro/rebuild, otherwise
+  // ease toward the target (about 90% of the way in a quarter second).
+  const bool lone = !stacked && target4[0] == kGlyphBlank;
+  const float wantShift = lone ? -slotPitch * 0.5f : 0.0f;
+  const uint32_t dt = min<uint32_t>(now - lastShiftMs, 200);
+  lastShiftMs = now;
+  if (introShift) {
+    shiftX = wantShift;
+    introShift = false;
+  } else {
+    shiftX += (wantShift - shiftX) * min(1.0f, dt / 110.0f);
+  }
+  sx = (int16_t)lroundf(shiftX);
+  for (int i = 0; i < 4; i++) renderSlot(slots[i], slotX[i] + sx, slotY[i], now);
   if (!stacked) renderColon(now, synced);
   if (showMeridiem && synced) renderMeridiem(pm);
   if (dirtyX1 < dirtyX0) return;
