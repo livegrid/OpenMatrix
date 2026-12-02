@@ -50,10 +50,11 @@ Aquarium aquarium(&matrix, &scd40, &stateManager);
 #ifdef BH1750_ENABLED
 #include "AutoBrightness.h"
 #ifdef PANEL_UPCYCLED
-// Floor = brightness in a dark room on the Medium curve.
-AutoBrightness autoBrightness(&matrix, 30, 600, 60, 255);
+// Floor = brightness in a dark room on the Medium curve. UMatrix dims through
+// the driver's current gain, so even these low levels do not strobe.
+AutoBrightness autoBrightness(&matrix, 30, 600, 8, 255, 2);
 #else
-AutoBrightness autoBrightness(&matrix, 30, 600, 90, 255);
+AutoBrightness autoBrightness(&matrix, 30, 600, 36, 255);
 #endif
 #endif
 

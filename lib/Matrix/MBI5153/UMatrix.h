@@ -30,6 +30,15 @@ class UMatrix : public Matrix {
   // Scratch buffer for MBI commands and Vsync, so they never touch the frame.
   ESP32_GREY_DMA_STORAGE_TYPE* dma_cmd_data;
   volatile bool config_refresh_pending = false;
+  // Brightness is split between the driver's output current gain (config
+  // register 1, bits 0-5) and a PWM scale. See setBrightness().
+  volatile uint8_t current_gain = brightness_base;
+  volatile uint16_t pwm_scale = 256;  // 0..256, multiplies the 14-bit codes
+  // White-balance trim at gain 0 (R, G, B), easing to 1.0 at wb_full_gain.
+  // These LEDs drift green at low current; green 0.56 was tuned by eye on an
+  // Upcycled panel at gain 1.
+  float wb_trim0[3] = {1.0f, 0.56f, 1.0f};
+  uint8_t wb_full_gain = 40;
 
   // Drawing writes 8-bit RGB here in MBI column order (two leading offset
   // columns). update() packs it into dma_grey_gpio_data in one pass.
@@ -79,6 +88,9 @@ class UMatrix : public Matrix {
 
   void update() override;
   void refreshMatrixConfig();
+  uint8_t getCurrentGain() const override { return current_gain; }
+  void setWhiteBalanceTrim(float r, float g, float b, uint8_t fullGain) override;
+  void getWhiteBalanceTrim(float& r, float& g, float& b, uint8_t& fullGain) const override;
 
 
 };

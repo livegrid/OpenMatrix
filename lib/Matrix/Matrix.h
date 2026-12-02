@@ -19,6 +19,14 @@ class Matrix {
                      uint8_t b_data) = 0;
 
   virtual void setBrightness(uint8_t newBrightness) = 0;
+  // Per-channel trim applied at low driver current (MBI5153 only): factor
+  // at gain 0, easing to 1.0 at fullGain. LEDs shift colour as current drops.
+  virtual void setWhiteBalanceTrim(float r, float g, float b, uint8_t fullGain) {}
+  virtual void getWhiteBalanceTrim(float& r, float& g, float& b, uint8_t& fullGain) const {
+    r = g = b = 1.0f;
+    fullGain = 0;
+  }
+  virtual uint8_t getCurrentGain() const { return 63; }
   virtual uint8_t getBrightness() const = 0;
   virtual uint8_t getXResolution() = 0;
   virtual uint8_t getYResolution() = 0;
