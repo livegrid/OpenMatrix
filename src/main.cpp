@@ -50,9 +50,11 @@ Aquarium aquarium(&matrix, &scd40, &stateManager);
 #ifdef BH1750_ENABLED
 #include "AutoBrightness.h"
 #ifdef PANEL_UPCYCLED
-AutoBrightness autoBrightness(&matrix, 30, 600, 100, 255);
+// Floor = brightness in a dark room on the Medium curve. UMatrix dims through
+// the driver's current gain, so even these low levels do not strobe.
+AutoBrightness autoBrightness(&matrix, 30, 600, 8, 255, 2);
 #else
-AutoBrightness autoBrightness(&matrix, 30, 600, 150, 255);
+AutoBrightness autoBrightness(&matrix, 30, 600, 36, 255);
 #endif
 #endif
 
@@ -412,7 +414,7 @@ void sensorTask(void* parameter) {
 #ifdef BH1750_ENABLED
     autoBrightness.updateSensorValues();
     if (stateManager.getState()->autobrightness) {
-      matrix.setBrightness(autoBrightness.matrixBrightness());
+      matrix.setBrightness(autoBrightness.matrixBrightness(stateManager.getState()->autobrightnessCurve));
     }
 
     // Dark-threshold scheduler

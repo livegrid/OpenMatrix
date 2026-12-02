@@ -103,6 +103,10 @@ void TouchMenu::handleSingleTap(uint8_t pin) {
         if (currentMenuItem == 1) { // Toggle between Auto and Manual
           stateManager->getState()->autobrightness = !stateManager->getState()->autobrightness;
           stateManager->save();
+        } else if (currentMenuItem == 2 && stateManager->getState()->autobrightness) { // Cycle the auto brightness curve: Low -> Medium -> High
+          uint8_t& curve = stateManager->getState()->autobrightnessCurve;
+          curve = (curve + 1) % 3;
+          stateManager->save();
         } else if (currentMenuItem == 2 && !stateManager->getState()->autobrightness) { // Only adjust brightness if brightness control is selected and in manual mode
           int newBrightness = stateManager->getState()->brightness + 10;
           if (newBrightness > 255) newBrightness = 50; // Wrap around to 50 when it reaches over 255
@@ -113,7 +117,7 @@ void TouchMenu::handleSingleTap(uint8_t pin) {
           currentMenuItem = 0;
         }
       } else if (pin == 13) { // Use pin 13 to scroll through the menu
-        currentMenuItem = (currentMenuItem + 1) % (stateManager->getState()->autobrightness ? 2 : 3); // Toggle between Go Back, Auto/Manual, and Adjust if in manual mode
+        currentMenuItem = (currentMenuItem + 1) % 3; // Go Back, Auto/Manual, then Curve (auto) or Adjust (manual)
       }
       return;
     }
@@ -296,6 +300,15 @@ void TouchMenu::displayBrightnessControl() {
   matrix->background->setTextColor(currentMenuItem == 1 ? activeColor : inactiveColor);
   matrix->background->print(">");
   matrix->background->println(modeOption);
+
+  // Auto: pick how the sensor maps light to brightness.
+  if (stateManager->getState()->autobrightness) {
+    static const char* const kCurveNames[] = {"Curve: Low", "Curve: Medium", "Curve: High"};
+    const uint8_t curve = stateManager->getState()->autobrightnessCurve;
+    matrix->background->setTextColor(currentMenuItem == 2 ? activeColor : inactiveColor);
+    matrix->background->print(">");
+    matrix->background->println(kCurveNames[curve <= 2 ? curve : 1]);
+  }
 
   // Show brightness adjustment only if in manual mode
   if (!stateManager->getState()->autobrightness) {

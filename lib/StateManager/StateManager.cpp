@@ -15,6 +15,7 @@ void StateManager::serialize(String& buffer, bool settings_only) {
   // Convert State to JSON
   json["power"] = _state.power;
   json["autobrightness"] = _state.autobrightness;
+  json["autobrightnessCurve"] = _state.autobrightnessCurve;
   json["brightness"] = _state.brightness;
   json["mode"] = _state.mode;
   json["firstBoot"] = _state.firstBoot;
@@ -178,6 +179,8 @@ void StateManager::restore() {
 
   _state.power = json["power"] | DEFAULT_POWER;
   _state.autobrightness = json["autobrightness"] | DEFAULT_AUTOBRIGHTNESS;
+  _state.autobrightnessCurve = json["autobrightnessCurve"] | DEFAULT_AUTOBRIGHTNESS_CURVE;
+  if (_state.autobrightnessCurve > 2) _state.autobrightnessCurve = DEFAULT_AUTOBRIGHTNESS_CURVE;
   _state.brightness = json["brightness"] | DEFAULT_BRIGHTNESS;
   _state.mode = json["mode"] | DEFAULT_MODE;
   _state.firstBoot = json["firstBoot"] | DEFAULT_FIRST_BOOT;
@@ -278,6 +281,7 @@ void StateManager::setDefaultState() {
     // Basic state
     _state.power = DEFAULT_POWER;
     _state.autobrightness = DEFAULT_AUTOBRIGHTNESS;
+    _state.autobrightnessCurve = DEFAULT_AUTOBRIGHTNESS_CURVE;
     _state.brightness = DEFAULT_BRIGHTNESS;
     _state.mode = DEFAULT_MODE;
     _state.firstBoot = DEFAULT_FIRST_BOOT;

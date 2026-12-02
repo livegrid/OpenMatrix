@@ -161,8 +161,31 @@ void UMatrix::transform(int16_t& x, int16_t& y, int16_t& w, int16_t& h) {
   }
 }
 
+// Dimming by PWM alone shrinks the per-pixel codes until the MBI5153 can no
+// longer spread a pixel's on-time across its refresh, which strobes visibly
+// at low levels. Instead use the smallest output current gain that can still
+// reach the requested light, and fine-tune with PWM. Whenever the gain is
+// above 0 the PWM scale stays between 1/2 and 1, so codes stay large. Light
+// output stays linear in `newBrightness` (gain measured as roughly linear on
+// the panel: 32 looks about half of 63).
 void UMatrix::setBrightness(uint8_t newBrightness) {
   brightness = newBrightness;
+  if (newBrightness == 0) {
+    pwm_scale = 0;
+    return;
+  }
+  const float level = newBrightness / 255.0f;
+  int gain = (int)ceilf(level * 64.0f) - 1;
+  gain = constrain(gain, 0, 63);
+  float scale = level / ((gain + 1) / 64.0f) * 256.0f;
+  // At gain 0 the PWM carries the rest of the way down; 1/8 is the lowest
+  // used (at brightness 1 it is 1/4).
+  scale = constrain(scale, 32.0f, 256.0f);
+  pwm_scale = (uint16_t)lroundf(scale);
+  if (gain != current_gain) {
+    current_gain = gain;
+    config_refresh_pending = true;  // sent by the display task in update()
+  }
 }
 
 uint8_t UMatrix::getBrightness() const {
@@ -254,10 +277,22 @@ static inline void transpose16x16(uint16_t A[16]) {
 void UMatrix::flushFramebuffer() {
   // Scale in 14-bit so a dim code stays non-zero, then left-align into the
   // 16-bit shift word. 14-bit mode ignores the bottom two bits.
-  uint16_t pwm[256];
-  const uint32_t b = brightness;
-  for (int i = 0; i < 256; i++) {
-    pwm[i] = (uint16_t)(((uint32_t)GAMMA14[i] * b) >> 8) << 2;
+  // One table per channel: PWM scale times the white-balance trim for the
+  // current driver gain.
+  uint16_t pwmR[256], pwmG[256], pwmB[256];
+  {
+    const uint8_t gain = current_gain;
+    const float k = (wb_full_gain == 0 || gain >= wb_full_gain) ? 1.0f : (float)gain / wb_full_gain;
+    uint32_t sc[3];
+    for (int c = 0; c < 3; c++) {
+      const float trim = wb_trim0[c] + (1.0f - wb_trim0[c]) * k;
+      sc[c] = (uint32_t)lroundf(pwm_scale * constrain(trim, 0.0f, 1.0f) * 256.0f);  // 16.16
+    }
+    for (int i = 0; i < 256; i++) {
+      pwmR[i] = (uint16_t)(((uint64_t)GAMMA14[i] * sc[0]) >> 16) << 2;
+      pwmG[i] = (uint16_t)(((uint64_t)GAMMA14[i] * sc[1]) >> 16) << 2;
+      pwmB[i] = (uint16_t)(((uint64_t)GAMMA14[i] * sc[2]) >> 16) << 2;
+    }
   }
 
   constexpr int kGroups = PANEL_MBI_RES_Y / PANEL_SCAN_LINES;
@@ -271,9 +306,9 @@ void UMatrix::flushFramebuffer() {
       uint16_t any = 0;
       for (int g = 0; g < kGroups; g++) {
         const Rgb8& p = framebuffer[g * PANEL_SCAN_LINES + row][x];
-        lanes[15 - g * 3] = pwm[p.g];
-        lanes[14 - g * 3] = pwm[p.b];
-        lanes[13 - g * 3] = pwm[p.r];
+        lanes[15 - g * 3] = pwmG[p.g];
+        lanes[14 - g * 3] = pwmB[p.b];
+        lanes[13 - g * 3] = pwmR[p.r];
         any |= lanes[15 - g * 3] | lanes[14 - g * 3] | lanes[13 - g * 3];
       }
       if (any) {
@@ -306,6 +341,20 @@ void UMatrix::updateRegisters() {
 
   // MBI Step 3) Clean out any crap in the greyscale buffer
   mbi_soft_reset_dma();  // 10 clocks
+}
+
+void UMatrix::setWhiteBalanceTrim(float r, float g, float b, uint8_t fullGain) {
+  wb_trim0[0] = constrain(r, 0.3f, 1.0f);
+  wb_trim0[1] = constrain(g, 0.3f, 1.0f);
+  wb_trim0[2] = constrain(b, 0.3f, 1.0f);
+  wb_full_gain = min<uint8_t>(fullGain, 63);
+}
+
+void UMatrix::getWhiteBalanceTrim(float& r, float& g, float& b, uint8_t& fullGain) const {
+  r = wb_trim0[0];
+  g = wb_trim0[1];
+  b = wb_trim0[2];
+  fullGain = wb_full_gain;
 }
 
 void UMatrix::refreshMatrixConfig() {
@@ -399,7 +448,7 @@ void UMatrix::mbi_send_config_reg1_dma() {
   int line_num = PANEL_SCAN_LINES - 1;
   int gray_scale = gray_scale_14;
   int gclk_multiplier = gclk_multiplier_OFF;
-  int current = brightness_base;
+  int current = current_gain & 0x3F;
 
   config_reg1_val = (ghost_elimination << 14) | (line_num << 8) |
                     (gray_scale << 7) | (gclk_multiplier << 6) | current;

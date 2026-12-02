@@ -1,6 +1,7 @@
 const state = {
     power: false,
     autobrightness: true,
+    autobrightnessCurve: 1,
     brightness: 100,
     mode: 0,
     environment: {
@@ -122,6 +123,14 @@ export default [
                     message: 'OK'
                 }
             }
+        }
+    },
+    {
+        url: '/openmatrix/autobrightness/curve',
+        method: 'post',
+        response: ({ body }) => {
+            state.autobrightnessCurve = body.curve;
+            return { code: 200, data: { message: 'OK' } };
         }
     },
     {

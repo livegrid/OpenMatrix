@@ -69,6 +69,7 @@ typedef enum {
 struct State {
     bool power;
     bool autobrightness;
+    uint8_t autobrightnessCurve;  // AutoBrightnessCurve: 0 low, 1 medium, 2 high
     uint8_t brightness;
     OpenMatrixMode mode;
     bool firstBoot;
