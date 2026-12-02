@@ -3,6 +3,6 @@
 
 #include "Arduino.h"
 
-extern const uint8_t OPEN_MATRIX_HTML[164849];
+extern const uint8_t OPEN_MATRIX_HTML[166042];
 
 #endif

@@ -170,6 +170,9 @@ struct State {
             float darkHysteresisLux = 0.5f;
             uint16_t darkStabilitySeconds = 15;
         } scheduler;
+        struct {
+            bool enabled = false;  // CO2 cue light in the top-right corner
+        } co2Indicator;
     } settings;
 };
 

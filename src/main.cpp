@@ -70,6 +70,9 @@ ImageDraw imageDraw(&matrix);
 #include "TextDraw.h"
 TextDraw textDraw(&matrix);
 
+#include "CO2Indicator.h"
+CO2Indicator co2Light(&matrix, &stateManager);
+
 #ifdef WIFI_ENABLED
 WebServerManager webServerManager(&matrix, &effectManager, &imageDraw,
                                   &stateManager, &taskManager);
@@ -209,22 +212,28 @@ void displayTask(void* parameter) {
         matrix.background->display();
 #endif
       } else {
+        const bool co2On = co2Light.isEnabled();
         switch (stateManager.getState()->mode) {
           case OpenMatrixMode::EFFECT:
             effectManager.updateCurrentEffect();
+            if (co2On) co2Light.draw(matrix.background, false);
             matrix.background->display();
             break;
           case OpenMatrixMode::IMAGE:
             imageDraw.showGIF();
+            if (co2On) co2Light.draw(matrix.background, false);
             matrix.background->display();
             break;
           case OpenMatrixMode::TEXT:
             textDraw.setSize(stateManager.getState()->text.size);
             textDraw.drawText(stateManager.getState()->text.payload);
+            if (co2On) co2Light.draw(matrix.background, false);
             matrix.background->display();
             break;
           case OpenMatrixMode::AQUARIUM:
             aquarium.update(touchMenu.showSensorData());
+            // On the fish layer so it sits above everything.
+            if (co2On) co2Light.draw(matrix.foreground, true);
             aquarium.display();
             break;
           case OpenMatrixMode::DMX:
@@ -233,6 +242,8 @@ void displayTask(void* parameter) {
           default:
             break;
         }
+        // GIF and DMX frames only redraw part of the background.
+        co2Light.restore();
       }
 
       static int64_t updateTimeUs = 0;

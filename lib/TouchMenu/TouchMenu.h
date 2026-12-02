@@ -53,6 +53,7 @@ class TouchMenu {
 
   std::string getSensorDataMenuText() const;
   std::string getTemperatureUnitText() const;
+  std::string getCO2LightText() const;
   std::vector<std::string> getItemList() const;
   void executeMenuItem(const std::string& selectedOption);
   void handleDoubleTap(uint8_t pin);
