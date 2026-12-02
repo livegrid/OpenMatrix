@@ -269,7 +269,8 @@ bool ClockOverlay::ensureLayout() {
   meridiemY = originY + digitsH + 2;
 
   // Overlay box: the clock plus room for particles and the border.
-  const int16_t margin = max<int16_t>(3, digitH / 3);
+  // Particles and border need room; row layout also slides up to half a slot.
+  const int16_t margin = max<int16_t>(3, digitH / 3) + (stacked ? 0 : slotPitch / 2);
   boxX0 = max<int16_t>(0, x0 - margin);
   boxY0 = max<int16_t>(0, originY - margin);
   boxW = min<int16_t>(W, x0 + totalW + margin) - boxX0;
@@ -335,6 +336,7 @@ void ClockOverlay::buildGlyphs() {
 
     uint8_t* m = masks + glyphPx * g;
     uint16_t lit = 0;
+    int8_t left = -1, right = -1;
     for (int y = 0; y < digitH; y++) {
       for (int x = 0; x < digitW; x++) {
         float acc = 0;
@@ -352,9 +354,15 @@ void ClockOverlay::buildGlyphs() {
         const uint8_t v = (uint8_t)lroundf(acc * 63.75f);
         m[y * digitW + x] = v;
         if (v >= 128) lit++;
+        if (v >= 64) {
+          if (left < 0 || x < left) left = x;
+          if (x > right) right = x;
+        }
       }
     }
     litCount[g] = lit;
+    inkL[g] = left;
+    inkR[g] = right;
     particleCap = max<uint16_t>(particleCap, lit);
   }
 
@@ -768,10 +776,19 @@ void ClockOverlay::compose(GFX_Layer* target, GFX_Layer* under) {
   wasSynced = synced;
 
   baseHue = (uint8_t)(now / 230);
-  // Centre a one-digit hour in row layout. Snap on intro/rebuild, otherwise
-  // ease toward the target (about 90% of the way in a quarter second).
-  const bool lone = !stacked && target4[0] == kGlyphBlank;
-  const float wantShift = lone ? -slotPitch * 0.5f : 0.0f;
+  // Row layout: centre the visible ink of the time being shown (target
+  // glyphs, so a change glides toward its final spot). Snap on intro or
+  // rebuild, otherwise ease (about 90% of the way in a quarter second).
+  float wantShift = 0.0f;
+  if (!stacked) {
+    const int first = (target4[0] == kGlyphBlank) ? 1 : 0;
+    const int8_t gl = target4[first], gr = target4[3];
+    if (inkL[gl] >= 0 && inkR[gr] >= 0) {
+      const float left = slotX[first] + inkL[gl];
+      const float right = slotX[3] + inkR[gr] + 1;
+      wantShift = viewW * 0.5f - (left + right) * 0.5f;
+    }
+  }
   const uint32_t dt = min<uint32_t>(now - lastShiftMs, 200);
   lastShiftMs = now;
   if (introShift) {

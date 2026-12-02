@@ -108,8 +108,9 @@ class ClockOverlay {
   int16_t digitsH = 0;  // height of the digit block (one row or two)
   int16_t dotX[2] = {0, 0}, dotY[2] = {0, 0};  // colon dots, top-left
   int16_t slotPitch = 0;  // digitW + gap between the two digits of a pair
-  // Row layout with a one-digit hour ( 9:41) slides left by half a slot so
-  // the visible time stays centred; eased so 9:59 -> 10:00 glides.
+  // Row layout is centred on the digits' visible ink, not their slots, so a
+  // one-digit hour ( 9:41) or a narrow 1 at either end stays centred; eased
+  // so changes such as 9:59 -> 10:00 glide.
   float shiftX = 0;
   int16_t sx = 0;  // shiftX rounded, applied to everything drawn this frame
   bool introShift = true;
@@ -120,6 +121,7 @@ class ClockOverlay {
   // Glyph coverage masks, digitW * digitH each.
   uint8_t* masks = nullptr;
   uint16_t litCount[kGlyphCount] = {0};
+  int8_t inkL[kGlyphCount] = {0}, inkR[kGlyphCount] = {0};  // lit column span, -1 if blank
   uint16_t particleCap = 0;
   uint8_t* dotMask = nullptr;  // thick x thick
 
