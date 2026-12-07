@@ -1,0 +1,13 @@
+---
+description: Automated GitHub Actions release pipeline for LiveGrid firmware across all repos
+alwaysApply: true
+---
+
+# LiveGrid Automated Release Pipeline
+
+See `docs/RELEASING.md` for full documentation.
+
+- Bumping `FIRMWARE_VERSION_*` in `include/GeneralSettings.h` (and optionally adding a `## vX.Y.Z` entry in `RELEASE_NOTES.md`) and merging to `main` automatically triggers `.github/workflows/release.yml`.
+- The workflow builds both `livegrid-78x78-upcycled` (`data/`) and `livegrid-64x64-original` (`data64/`), publishes the GitHub Release on `livegrid/OpenMatrix`, syncs `livegrid/Private-OpenMatrix`, updates `livegrid/Livegrid-Web-Installer`, and rebuilds + deploys `livegrid/livegrid.github.io`.
+- Do not manually build/upload release binaries or manually edit downstream release repos unless debugging CI.
+- Keep `#include` header casing exact (CI runs on case-sensitive Linux) and preserve the `#if !defined(PANEL_*)` guard in `include/GeneralSettings.h`.
