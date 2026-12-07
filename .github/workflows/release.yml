@@ -26,6 +26,7 @@ concurrency:
 jobs:
   build:
     name: Build 78x78 & 64x64 Firmware
+    if: github.repository == 'livegrid/OpenMatrix'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.meta.outputs.version }}
@@ -202,15 +203,15 @@ jobs:
           path: openmatrix
           fetch-depth: 0
 
-      - name: Checkout private-openmatrix
+      - name: Checkout Private-OpenMatrix
         uses: actions/checkout@v4
         with:
-          repository: livegrid/private-openmatrix
+          repository: livegrid/Private-OpenMatrix
           token: ${{ secrets.RELEASE_TOKEN }}
           path: private-openmatrix
           fetch-depth: 0
 
-      - name: Merge OpenMatrix main into private-openmatrix
+      - name: Merge OpenMatrix main into Private-OpenMatrix
         env:
           TAG: ${{ needs.build.outputs.tag }}
           SHOULD_RELEASE: ${{ needs.build.outputs.should_release }}
@@ -223,7 +224,7 @@ jobs:
           git fetch openmatrix HEAD:refs/remotes/openmatrix/main
           git merge --no-edit openmatrix/main
           git push origin "HEAD:${DEFAULT_BRANCH}"
-          if [ "$SHOULD_RELEASE" = "true" ]; then
+          if [ "$SHOULD_RELEASE" = "true" ] || ! git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
             git tag -f "$TAG" HEAD
             git push origin "refs/tags/${TAG}" --force
           fi
