@@ -1,5 +1,8 @@
 #pragma once
 
+// Firmware version. Bumping this and merging to `main` automatically builds
+// 78x78 & 64x64 releases, syncs Private-OpenMatrix, and updates the Web
+// Installer and docs site via GitHub Actions. See docs/RELEASING.md.
 #define FIRMWARE_VERSION_MAJOR 2
 #define FIRMWARE_VERSION_MINOR 4
 #define FIRMWARE_VERSION_PATCH 2
