@@ -85,17 +85,18 @@ jobs:
           VERSION="${{ steps.meta.outputs.version }}"
           mkdir -p dist/7878 dist/6464
 
+          # 1. Build & package 78x78 Upcycled (MBI5153, data/)
+          # Keep PLATFORMIO_DATA_DIR consistent and copy artifacts out before switching to data64,
+          # because changing PLATFORMIO_DATA_DIR causes PlatformIO to clean .pio/build.
+          PLATFORMIO_DATA_DIR=data pio run -e livegrid-78x78-upcycled
+          PLATFORMIO_DATA_DIR=data pio run -e livegrid-78x78-upcycled -t buildfs
+
           BOOT_APP0=$(find "$HOME/.platformio/packages" -name "boot_app0.bin" | head -n 1)
           if [ -z "$BOOT_APP0" ]; then
             echo "::error::Could not locate boot_app0.bin in ~/.platformio/packages"
             exit 1
           fi
 
-          # 1. Build & package 78x78 Upcycled (MBI5153, data/)
-          # Keep PLATFORMIO_DATA_DIR consistent and copy artifacts out before switching to data64,
-          # because changing PLATFORMIO_DATA_DIR causes PlatformIO to clean .pio/build.
-          PLATFORMIO_DATA_DIR=data pio run -e livegrid-78x78-upcycled
-          PLATFORMIO_DATA_DIR=data pio run -e livegrid-78x78-upcycled -t buildfs
           B78=".pio/build/livegrid-78x78-upcycled"
           cp "$B78/firmware.bin" "dist/livegrid-78x78-upcycled-v${VERSION}.bin"
           cp "$B78/bootloader.bin" "$B78/partitions.bin" "$B78/firmware.bin" "$B78/littlefs.bin" "$BOOT_APP0" dist/7878/
