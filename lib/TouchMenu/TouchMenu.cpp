@@ -46,8 +46,12 @@ std::string TouchMenu::getTemperatureUnitText() const {
   return currentUnit == TemperatureUnit::CELSIUS ? "Temp> Celsius" : "Temp> Fahrenheit";
 }
 
+std::string TouchMenu::getCO2LightText() const {
+  return stateManager->getState()->settings.co2Indicator.enabled ? "CO2 Light> On" : "CO2 Light> Off";
+}
+
 std::vector<std::string> TouchMenu::getItemList() const {
-  std::vector<std::string> baseList = {"Go Back","WiFi Info", getSensorDataMenuText(), getTemperatureUnitText(), "Brightness", "Start Demo", "Turn Off", "Factory Reset"};
+  std::vector<std::string> baseList = {"Go Back","WiFi Info", getSensorDataMenuText(), getTemperatureUnitText(), getCO2LightText(), "Brightness", "Start Demo", "Turn Off", "Factory Reset"};
   return baseList;
 }
 
@@ -63,6 +67,10 @@ void TouchMenu::executeMenuItem(const std::string& selectedOption) {
     stateManager->getState()->temperatureUnit = newUnit;
     stateManager->save();
     log_i("New temperature unit set to: %d", (int)stateManager->getState()->temperatureUnit);
+  } else if (selectedOption == "CO2 Light> On" || selectedOption == "CO2 Light> Off") {
+    bool& on = stateManager->getState()->settings.co2Indicator.enabled;
+    on = !on;
+    stateManager->save();
   } else if (selectedOption == "Start Demo") {
     menuOpen = false;
     startDemo = true;

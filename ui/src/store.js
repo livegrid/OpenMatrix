@@ -468,6 +468,23 @@ export const updateHASSSettings = async (settings) => {
   return response;
 };
 
+export const updateCO2Indicator = async ({ enabled }) => {
+  const response = await fetchWithTimeout(`${API_URL}/openmatrix/settings/co2indicator`, {
+    method: "POST",
+    timeout: 2000,
+    retries: 0,
+    body: JSON.stringify({ enabled }),
+  });
+  if (response.status === 200) {
+    const st = get(state);
+    state.set({
+      ...st,
+      settings: { ...st?.settings, co2Indicator: { ...st?.settings?.co2Indicator, enabled } },
+    });
+  }
+  return response;
+};
+
 export const resetNetwork = async () => {
   const response = await fetchWithTimeout(
     `${API_URL}/openmatrix/settings/network/reset`,

@@ -114,6 +114,7 @@ void StateManager::serialize(String& buffer, bool settings_only) {
   settings["scheduler"]["darkThresholdLux"] = _state.settings.scheduler.darkThresholdLux;
   settings["scheduler"]["darkHysteresisLux"] = _state.settings.scheduler.darkHysteresisLux;
   settings["scheduler"]["darkStabilitySeconds"] = _state.settings.scheduler.darkStabilitySeconds;
+  settings["co2Indicator"]["enabled"] = _state.settings.co2Indicator.enabled;
 
   serializeJson(json, buffer);
   // Clear JSON
@@ -267,6 +268,7 @@ void StateManager::restore() {
   _state.settings.scheduler.darkThresholdLux = settings["scheduler"]["darkThresholdLux"] | DEFAULT_SCHED_DARK_THRESHOLD_LUX;
   _state.settings.scheduler.darkHysteresisLux = settings["scheduler"]["darkHysteresisLux"] | DEFAULT_SCHED_DARK_HYSTERESIS_LUX;
   _state.settings.scheduler.darkStabilitySeconds = settings["scheduler"]["darkStabilitySeconds"] | DEFAULT_SCHED_DARK_STABILITY_SECONDS;
+  _state.settings.co2Indicator.enabled = settings["co2Indicator"]["enabled"] | DEFAULT_CO2_INDICATOR_ENABLED;
 
   // Free memory
   json.clear();
@@ -350,6 +352,7 @@ void StateManager::setDefaultState() {
     _state.settings.scheduler.darkThresholdLux = DEFAULT_SCHED_DARK_THRESHOLD_LUX;
     _state.settings.scheduler.darkHysteresisLux = DEFAULT_SCHED_DARK_HYSTERESIS_LUX;
     _state.settings.scheduler.darkStabilitySeconds = DEFAULT_SCHED_DARK_STABILITY_SECONDS;
+    _state.settings.co2Indicator.enabled = DEFAULT_CO2_INDICATOR_ENABLED;
 }
 
 void StateManager::startPeriodicSave() {
