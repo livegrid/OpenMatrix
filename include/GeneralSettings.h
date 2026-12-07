@@ -2,17 +2,19 @@
 
 #define FIRMWARE_VERSION_MAJOR 2
 #define FIRMWARE_VERSION_MINOR 4
-#define FIRMWARE_VERSION_PATCH 1
+#define FIRMWARE_VERSION_PATCH 2
 
-// Livegrid model. Uncomment at most one.
+// Livegrid model. Uncomment at most one (or override via -DPANEL_* build flag).
 // PANEL_AURA:     192x64 HUB75 on OMatrix, built-in VL53L8CX
 // PANEL_UPCYCLED: MBI5153 upcycled panels on UMatrix
-// Neither:        64x64 HUB75 on OMatrix
+// PANEL_ORIGINAL: 64x64 HUB75 on OMatrix (same as leaving both AURA & UPCYCLED unset)
+#if !defined(PANEL_AURA) && !defined(PANEL_UPCYCLED) && !defined(PANEL_ORIGINAL)
 // #define PANEL_AURA 1
 #define PANEL_UPCYCLED 1
+#endif
 
-#if defined(PANEL_AURA) && defined(PANEL_UPCYCLED)
-#error Define only one of PANEL_AURA or PANEL_UPCYCLED
+#if (defined(PANEL_AURA) + defined(PANEL_UPCYCLED) + defined(PANEL_ORIGINAL)) > 1
+#error Define only one of PANEL_AURA, PANEL_UPCYCLED, or PANEL_ORIGINAL
 #endif
 
 #define RUN_DEMO 1

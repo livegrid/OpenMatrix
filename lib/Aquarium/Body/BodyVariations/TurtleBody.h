@@ -161,21 +161,32 @@ class TurtleBody : public Body {
 
  public:
   TurtleBody(Matrix* m, Head* head, Tail* tail, Fin* fin) : Body(m, head, tail, fin) {
-    static const Morph kMorphs[4] = {
-        {96, 66, 112, 56, 90, 162, 120},   // Green sea turtle
-        {34, 54, 18, 58, 80, 154, 122},    // Hawksbill tortoiseshell
-        {108, 86, 126, 64, 100, 152, 115}, // Reef jade
-        {76, 50, 94, 44, 86, 160, 122},    // Sunlit olive
+    struct MorphScheme {
+      int8_t ridgeOff;
+      int8_t bandOff;
+      int8_t rimOff;
+      int8_t skinOff;
+      uint8_t shellS;
+      uint8_t skinS;
     };
-    const Morph& base = kMorphs[random(0, 4)];
-    const int8_t jitter = (int8_t)random(-4, 5);
-    morph.shellH = (uint8_t)(base.shellH + jitter);
-    morph.ridgeH = (uint8_t)(base.ridgeH + jitter);
-    morph.bandH = (uint8_t)(base.bandH + jitter);
-    morph.rimH = (uint8_t)(base.rimH + jitter);
-    morph.skinH = (uint8_t)(base.skinH + jitter);
-    morph.shellS = base.shellS;
-    morph.skinS = base.skinS;
+    // Relative hue offsets preserve readable shell/ridge/band/rim/skin contrast
+    // across the full 0-255 rainbow palette (matching Fish/Squid/etc.).
+    static const MorphScheme kSchemes[4] = {
+        {-30, 16, -40, -6, 162, 120},  // Warm-ridge / cool-band analogous
+        {20, -16, 24, 46, 154, 122},   // Split-accent tortoiseshell contrast
+        {-22, 18, -44, -8, 152, 115},  // Deep-band / bright-rim analogous
+        {-26, 18, -32, 10, 160, 122},  // Contrasting-skin / warm-ridge
+    };
+    colorPalette = new ColorPalette(5, false);
+    const uint8_t baseH = colorPalette->colorsHSV[0].hue;
+    const MorphScheme& scheme = kSchemes[random(0, 4)];
+    morph.shellH = baseH;
+    morph.ridgeH = (uint8_t)((int16_t)baseH + scheme.ridgeOff + 256);
+    morph.bandH = (uint8_t)((int16_t)baseH + scheme.bandOff + 256);
+    morph.rimH = (uint8_t)((int16_t)baseH + scheme.rimOff + 256);
+    morph.skinH = (uint8_t)((int16_t)baseH + scheme.skinOff + 256);
+    morph.shellS = scheme.shellS;
+    morph.skinS = scheme.skinS;
 
     const float scaleVar = (float)random(93, 108) / 100.0f;
     shellL = 7.0f * scaleVar;
@@ -186,7 +197,6 @@ class TurtleBody : public Body {
     ringCount = (uint8_t)random(3, 5);
     hexFacet = (random(0, 2) == 0) ? 0.055f : 0.0f;
 
-    colorPalette = new ColorPalette(5, false);
     syncPaletteFromMorph();
     type = "Turtle";
   }
