@@ -1,6 +1,8 @@
 <script>
   import { onMount } from 'svelte';
-  import { theme, state, togglePower, toggleAutoBrightness,updateBrightness } from '@/store';
+  import { theme, state, togglePower, toggleAutoBrightness, updateBrightness, updateAutoBrightnessCurve } from '@/store';
+
+  const CURVES = ['Low', 'Med', 'High'];
   import Toggle from "./Toggle.svelte";
 
   let brightnessTimeout = null;
@@ -91,6 +93,22 @@
       <Toggle checked={$state.autobrightness} on:change={toggleAutoBrightness} />
     {/if}
   </li>
+  {#if $state?.autobrightness === true}
+    <li class="flex justify-between items-center space-x-3 -mt-3" title="How bright auto brightness runs for the room's light level.">
+      <span class="pl-7 text-xs font-medium text-gray-500 dark:text-zinc-500">Curve</span>
+      <div class="inline-flex rounded-md border border-zinc-200 dark:border-zinc-800 overflow-hidden text-xs font-semibold">
+        {#each CURVES as label, i}
+          <button
+            type="button"
+            on:click={() => updateAutoBrightnessCurve(i)}
+            class={`px-2.5 py-1 transition-colors ${($state.autobrightnessCurve ?? 1) === i
+              ? 'bg-emerald-600 text-white'
+              : 'text-gray-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800'}`}
+          >{label}</button>
+        {/each}
+      </div>
+    </li>
+  {/if}
   <li class="flex items-center space-x-3">
     <div class="text-gray-600 dark:text-zinc-400">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
