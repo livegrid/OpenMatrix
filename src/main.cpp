@@ -396,6 +396,9 @@ void tofTask(void* parameter) {
     // Keep fresh frames available for future effect/aquarium hooks.
     if (tofSensor.update()) {
       tofInteractionManager.update();
+#ifdef TOF_SERIAL_STREAM
+      tofSensor.streamSerialFrame();
+#endif
     }
     vTaskDelayUntil(&xLastWakeTime, xFrequency);
   }

@@ -1,8 +1,12 @@
 #include "TOFSensor.h"
 #include "I2CMutex.h"
+#include <stdio.h>
+#if CONFIG_IDF_TARGET_ESP32S3
+#include <driver/usb_serial_jtag.h>
+#endif
 
 TOFSensor::TOFSensor(uint8_t pwrenPin, uint8_t address) 
-    : pwren_pin(pwrenPin), sensor_address(address), is_active(false), rotation(270) {
+    : pwren_pin(pwrenPin), sensor_address(address), is_active(false), rotation(0) {
     // VL53L8CX object must be in internal RAM (contains hardware pointers for I2C)
     sensor = new VL53L8CX(&Wire, TOF_LPN_PIN);
     resolution = VL53L8CX_RESOLUTION_8X8;
@@ -156,10 +160,16 @@ int16_t TOFSensor::getDistance(uint8_t x, uint8_t y) {
     uint8_t zone = y * 8 + (7 - x);  // Mirror x axis
     
     if (results.nb_target_detected[zone] > 0) {
-        return results.distance_mm[zone * VL53L8CX_NB_TARGET_PER_ZONE];
+        uint16_t zIdx = zone * VL53L8CX_NB_TARGET_PER_ZONE;
+        uint8_t st = results.target_status[zIdx];
+        int16_t dist = results.distance_mm[zIdx];
+        // Filter noisy/invalid VL53L8CX status codes and ignore >3500mm tail noise
+        if ((st == 5 || st == 9) && dist >= 50 && dist <= 3500) {
+            return dist;
+        }
     }
     
-    return -1;  // No target detected
+    return -1;  // No valid target detected
 }
 
 uint8_t TOFSensor::getNumZones() {
@@ -168,4 +178,60 @@ uint8_t TOFSensor::getNumZones() {
 
 uint8_t TOFSensor::getZonesPerLine() {
     return resolution == VL53L8CX_RESOLUTION_8X8 ? 8 : 4;
+}
+
+void TOFSensor::streamSerialFrame() {
+    if (!is_active) {
+        return;
+    }
+#if CONFIG_IDF_TARGET_ESP32S3
+    if (!usb_serial_jtag_is_connected()) {
+        return;
+    }
+#endif
+
+    int16_t dispDist[64];
+    int8_t dispStatus[64];
+    for (uint8_t i = 0; i < 64; i++) {
+        dispDist[i] = 0;
+        dispStatus[i] = 0;
+    }
+
+    // Match TOFVisualizer display orientation (X-mirror in getDistance + rotation)
+    for (uint8_t y = 0; y < 8; y++) {
+        for (uint8_t x = 0; x < 8; x++) {
+            uint8_t zone = y * 8 + (7 - x);
+            uint8_t px = x, py = y;
+            switch (rotation) {
+                case 90:  px = 7 - y; py = x;     break;
+                case 180: px = 7 - x; py = 7 - y; break;
+                case 270: px = y;     py = 7 - x; break;
+                default:  px = x;     py = y;     break;
+            }
+            uint8_t outIdx = py * 8 + px;
+            if (results.nb_target_detected[zone] > 0) {
+                uint16_t zIdx = zone * VL53L8CX_NB_TARGET_PER_ZONE;
+                int16_t d = results.distance_mm[zIdx];
+                dispDist[outIdx] = (d > 0) ? d : 0;
+                dispStatus[outIdx] = (int8_t)results.target_status[zIdx];
+            }
+        }
+    }
+
+    static char lineBuf[640];
+    int pos = snprintf(lineBuf, sizeof(lineBuf), "@TOF %lu ", (unsigned long)millis());
+    for (uint8_t i = 0; i < 64 && pos < (int)sizeof(lineBuf) - 16; i++) {
+        pos += snprintf(lineBuf + pos, sizeof(lineBuf) - pos, i ? ",%d" : "%d", (int)dispDist[i]);
+    }
+    if (pos < (int)sizeof(lineBuf) - 2) {
+        lineBuf[pos++] = '|';
+    }
+    for (uint8_t i = 0; i < 64 && pos < (int)sizeof(lineBuf) - 8; i++) {
+        pos += snprintf(lineBuf + pos, sizeof(lineBuf) - pos, i ? ",%d" : "%d", (int)dispStatus[i]);
+    }
+    if (pos < (int)sizeof(lineBuf) - 1) {
+        lineBuf[pos++] = '\n';
+    }
+    fwrite(lineBuf, 1, (size_t)pos, stdout);
+    fflush(stdout);
 }

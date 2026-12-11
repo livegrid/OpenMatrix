@@ -45,4 +45,7 @@ public:
     
     // Get raw results
     VL53L8CX_ResultsData* getResults() { return &results; }
+
+    // Emit display-oriented 8x8 frame over USB Serial: @TOF <ms> d0..d63|s0..s63
+    void streamSerialFrame();
 };
