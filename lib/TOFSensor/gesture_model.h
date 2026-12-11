@@ -22,7 +22,7 @@ static constexpr int kC2Out = 16;
 static constexpr int kC3Out = 24;
 static constexpr int kFcIn = 96;
 
-static const char* const kLabels[kNumClasses] = { "empty", "other", "palm", "person", "raised" };
+static const char* const kLabels[kNumClasses] = { "empty", "side arms", "palm", "person", "raised" };
 
 static const float kConv1W[324] = {
     0.259113f, 0.155994f, -0.196594f, 0.414346f, 0.0700483f, 0.176138f, 0.031115f, 0.240126f, 0.283692f, -0.20944f,
