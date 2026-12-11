@@ -159,3 +159,158 @@ void TOFVisualizer::drawWithBlockSizes(uint8_t blockSizeX, uint8_t blockSizeY) {
         }
     }
 }
+
+void TOFVisualizer::drawGestureView(const TOFGestureSnapshot& snap) {
+    if (!matrix) return;
+
+    auto* gfx = matrix->background;
+    const uint16_t dispW = matrix->getXResolution();
+    const uint16_t dispH = matrix->getYResolution();
+    gfx->fillScreen(gfx->color565(0, 0, 0));
+
+    // Left 64x64 square: 8x8 ToF cells (each 8x8 px)
+    const uint8_t cellPx = (dispH >= 64) ? 8 : (dispH / 8);
+    const uint16_t bgDim = gfx->color565(14, 18, 30);
+    const uint16_t colFgBorder = gfx->color565(40, 220, 90);
+    const uint16_t colAbsorb = gfx->color565(240, 160, 20);
+    const uint16_t colMoveDot = gfx->color565(0, 235, 255);
+
+    for (uint8_t y = 0; y < 8; y++) {
+        for (uint8_t x = 0; x < 8; x++) {
+            uint8_t idx = y * 8 + x;
+            uint16_t d = snap.cleanDepth[idx];
+            uint8_t fl = snap.cellFlags[idx];
+            uint16_t bx = x * cellPx;
+            uint16_t by = y * cellPx;
+
+            bool isFg = (fl & TOFGestureEngine::kCellFlagFg) != 0;
+            bool isMov = (fl & TOFGestureEngine::kCellFlagMoving) != 0;
+            bool isAbs = (fl & TOFGestureEngine::kCellFlagAbsorbing) != 0;
+
+            uint16_t fillCol = gfx->color565(0, 0, 0);
+            if (d >= 50) {
+                fillCol = (!snap.bgReady || isFg) ? distanceToColor((int16_t)d) : bgDim;
+            }
+            gfx->fillRect(bx, by, cellPx - 1, cellPx - 1, fillCol);
+
+            if (snap.bgReady && isFg) {
+                gfx->drawRect(bx, by, cellPx - 1, cellPx - 1, isAbs ? colAbsorb : colFgBorder);
+            }
+            if (snap.bgReady && isMov) {
+                gfx->fillRect(bx + cellPx - 3, by + 1, 2, 2, colMoveDot);
+            }
+        }
+    }
+
+    // Tracked palm / raised centroid dot on heatmap
+    if (snap.hasPalmPoint) {
+        int cx = (int)(snap.palmX * cellPx);
+        int cy = (int)(snap.palmY * cellPx);
+        gfx->fillRect(cx - 2, cy - 2, 4, 4, gfx->color565(255, 130, 0));
+    }
+    if (snap.hasRaisedPoint) {
+        int cx = (int)(snap.raisedX * cellPx);
+        int cy = (int)(snap.raisedY * cellPx);
+        gfx->fillRect(cx - 2, cy - 2, 4, 4, gfx->color565(235, 70, 255));
+    }
+
+    if (dispW <= 64) {
+        return;  // 64x64 panel: heatmap only
+    }
+
+    // Divider line
+    const int16_t textX = 70;
+    gfx->drawLine(66, 2, 66, dispH - 3, gfx->color565(40, 48, 70));
+    gfx->setFont(nullptr);  // Classic crisp 6x8 bitmap font
+    gfx->setTextWrap(false);
+
+    if (!snap.bgReady) {
+        gfx->setTextSize(2);
+        gfx->setTextColor(gfx->color565(90, 160, 255));
+        gfx->setCursor(textX, 10);
+        gfx->print("CAL BG");
+
+        gfx->setTextSize(1);
+        gfx->setTextColor(gfx->color565(180, 195, 220));
+        gfx->setCursor(textX, 34);
+        gfx->printf("Keep clear %u/%u", (unsigned)snap.calibProgress, (unsigned)snap.calibTarget);
+
+        int barW = dispW - textX - 6;
+        int fillW = (snap.calibTarget > 0) ? (barW * snap.calibProgress / snap.calibTarget) : 0;
+        gfx->drawRect(textX, 46, barW, 8, gfx->color565(70, 90, 130));
+        if (fillW > 2) {
+            gfx->fillRect(textX + 1, 47, fillW - 2, 6, gfx->color565(90, 160, 255));
+        }
+        return;
+    }
+
+    // Uppercase display string for pose
+    char poseUpper[16];
+    const char* src = snap.label ? snap.label : "NONE";
+    size_t i = 0;
+    for (; i < sizeof(poseUpper) - 1 && src[i]; i++) {
+        char c = src[i];
+        poseUpper[i] = (c >= 'a' && c <= 'z') ? (char)(c - 'a' + 'A') : c;
+    }
+    poseUpper[i] = '\0';
+
+    // Pick clear color per gesture/pose
+    uint16_t mainCol = gfx->color565(180, 200, 230);
+    bool hasMotion = (snap.activeMotion != TOFMotionEvent::NONE && snap.motionLabel && snap.motionLabel[0]);
+    if (hasMotion) {
+        mainCol = gfx->color565(60, 255, 110);  // Vivid green for movement event
+    } else if (strcmp(src, "empty") == 0) {
+        mainCol = gfx->color565(110, 125, 165);
+    } else if (strcmp(src, "person") == 0) {
+        mainCol = gfx->color565(60, 210, 255);
+    } else if (strcmp(src, "palm") == 0) {
+        mainCol = gfx->color565(255, 145, 30);
+    } else if (strcmp(src, "raised") == 0) {
+        mainCol = gfx->color565(235, 95, 255);
+    } else {
+        mainCol = gfx->color565(240, 220, 70);
+    }
+
+    // Row 1: Big gesture / pose name (12x16 px per char)
+    gfx->setTextSize(2);
+    gfx->setTextColor(mainCol);
+    gfx->setCursor(textX, 6);
+    gfx->print(hasMotion ? snap.motionLabel : poseUpper);
+
+    // Row 2: Confidence % + bar
+    int confPct = (int)(snap.confidence * 100.0f + 0.5f);
+    if (confPct < 0) confPct = 0;
+    if (confPct > 100) confPct = 100;
+
+    gfx->setTextSize(1);
+    gfx->setTextColor(gfx->color565(220, 230, 245));
+    gfx->setCursor(textX, 28);
+    gfx->printf("%3d%%", confPct);
+
+    const int barX = textX + 30;
+    const int barW = dispW - barX - 6;
+    if (barW > 10) {
+        int fillW = (barW - 2) * confPct / 100;
+        gfx->drawRect(barX, 28, barW, 7, gfx->color565(70, 80, 105));
+        if (fillW > 0) {
+            gfx->fillRect(barX + 1, 29, fillW, 5, mainCol);
+        }
+    }
+
+    // Row 3: Secondary info (pose while motion banner active, else FG/MOV counts)
+    gfx->setTextColor(gfx->color565(165, 180, 210));
+    gfx->setCursor(textX, 41);
+    if (hasMotion) {
+        gfx->printf("POSE: %s", poseUpper);
+    } else {
+        gfx->printf("FG:%-2u MOV:%-2u ABS:%u",
+                    (unsigned)snap.fgCount,
+                    (unsigned)snap.movingCount,
+                    (unsigned)snap.absorbingCount);
+    }
+
+    // Row 4: Real on-device CNN latency
+    gfx->setTextColor(gfx->color565(100, 140, 175));
+    gfx->setCursor(textX, 53);
+    gfx->printf("CNN: %.2fms", (double)snap.inferUs / 1000.0);
+}

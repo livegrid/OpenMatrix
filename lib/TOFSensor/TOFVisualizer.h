@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include "TOFSensor.h"
+#include "TOFGestureEngine.h"
 #include "../Matrix/Matrix.h"
 
 class TOFVisualizer {
@@ -38,4 +39,7 @@ public:
     
     // Draw with separate X and Y block sizes for non-square displays
     void drawWithBlockSizes(uint8_t blockSizeX, uint8_t blockSizeY);
+
+    // Split view on 192x64: 64x64 ToF heatmap on left + live gesture text on right
+    void drawGestureView(const TOFGestureSnapshot& snap);
 };

@@ -3,6 +3,7 @@
 #include "StateManager.h"
 #include "TaskManager.h"
 #include <esp_heap_caps.h>
+#include <new>
 
 #ifdef WIFI_ENABLED
 #include <Edmx.h>
@@ -39,9 +40,11 @@ SCD40 scd40;
 #include "TOFSensor.h"
 #include "TOFVisualizer.h"
 #include "TOFInteractionManager.h"
+#include "TOFGestureEngine.h"
 TOFSensor tofSensor(TOF_PWREN_PIN_1, TOF_SENSOR_1_ADDRESS);
 TOFVisualizer tofVisualizer(&tofSensor, &matrix);
 TOFInteractionManager tofInteractionManager(&tofSensor);
+TOFGestureEngine* tofGestureEngine = nullptr;
 #endif
 
 #include "Aquarium.h"
@@ -205,7 +208,11 @@ void displayTask(void* parameter) {
         touchMenu.displayMenu();
 #if defined(VL53L8CX_ENABLED) && defined(TOF_DEBUG_VIEW)
       } else if (tofSensor.isActive()) {
-        tofVisualizer.draw();
+        if (tofGestureEngine) {
+          tofVisualizer.drawGestureView(tofGestureEngine->getSnapshot());
+        } else {
+          tofVisualizer.draw();
+        }
         matrix.background->display();
 #endif
       } else {
@@ -390,12 +397,24 @@ void tofTask(void* parameter) {
   log_i("TOF Task: sensor init OK (heap=%u)", (unsigned)ESP.getFreeHeap());
   tofInteractionManager.calibrateBaseline();
 
+  // Allocate gesture engine in PSRAM (zero internal RAM impact)
+  void* mem = heap_caps_malloc(sizeof(TOFGestureEngine), MALLOC_CAP_SPIRAM);
+  if (mem) {
+    tofGestureEngine = new (mem) TOFGestureEngine(&tofSensor);
+    log_i("TOF Task: TOFGestureEngine initialized in PSRAM (%u bytes)", (unsigned)sizeof(TOFGestureEngine));
+  } else {
+    log_e("TOF Task: failed to allocate TOFGestureEngine in PSRAM");
+  }
+
   const TickType_t xFrequency = pdMS_TO_TICKS(33);  // ~30 Hz poll
   TickType_t xLastWakeTime = xTaskGetTickCount();
   for (;;) {
     // Keep fresh frames available for future effect/aquarium hooks.
     if (tofSensor.update()) {
       tofInteractionManager.update();
+      if (tofGestureEngine) {
+        tofGestureEngine->update();
+      }
 #ifdef TOF_SERIAL_STREAM
       tofSensor.streamSerialFrame();
 #endif
@@ -577,9 +596,8 @@ void setup(void) {
 #endif
 
 #ifdef VL53L8CX_ENABLED
-  // I2C does not need an internal stack. PSRAM keeps this 7 KB off the heap
-  // the DMA buffer and E1.31 task need.
-  TaskManager::getInstance().createTask("TOFTask", tofTask, 7168, 1, 0, true);
+  // I2C + Tiny 2D CNN inference stack in PSRAM (10 KB leaves >5 KB headroom, 0 internal RAM).
+  TaskManager::getInstance().createTask("TOFTask", tofTask, 10240, 1, 0, true);
 #endif
 
   // TaskManager::getInstance().createTask("RestartTask", restartTask, 1024, 1, 0);
