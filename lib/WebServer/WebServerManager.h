@@ -13,6 +13,8 @@
 #include <ESPmDNS.h>
 #include "Edmx.h"
 
+class OpenMatrixESPHome;
+
 class WebServerManager {
 public:
     WebServerManager(Matrix* matrix, EffectManager* effectManager,
@@ -23,6 +25,7 @@ public:
     void setupAfterWiFi();  // Call from ServerTask after initWiFi()
     void handleClient();
     void setupUniqueHostname();
+    void setESPHome(OpenMatrixESPHome* espHome);
     NetWizard nw;
     void setupNetWizard();
 
@@ -34,6 +37,7 @@ private:
     EffectManager* effectManager;
     ImageDraw* imageDraw;
     TaskManager* taskManager;
+    OpenMatrixESPHome* espHome = nullptr;
     
     void setupInterface();
     void startServer();

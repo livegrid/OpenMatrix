@@ -65,6 +65,13 @@ size_t EffectManager::getEffectCount() const {
     return m_effects.size();
 }
 
+const char* EffectManager::getEffectName(size_t index) const {
+    if (index < m_effects.size()) {
+        return m_effects[index]->getName();
+    }
+    return nullptr;
+}
+
 const char* EffectManager::getCurrentEffectName() const {
     if (m_currentEffect < m_effects.size()) {
         return m_effects[m_currentEffect]->getName();

@@ -1,6 +1,10 @@
 #include "MQTTManager.h"
 #include <WiFi.h>
 #include <ArduinoJson.h>
+#include "GeneralSettings.h"
+#ifdef WIFI_ENABLED
+#include "OpenMatrixESPHome.h"
+#endif
 
 MQTTManager& MQTTManager::getInstance() {
   static MQTTManager instance;
@@ -129,7 +133,13 @@ void MQTTManager::onMqttConnect(bool sessionPresent) {
 void MQTTManager::onMqttDisconnect(AsyncMqttClientDisconnectReason reason) {
   log_w("Disconnected from MQTT. Reason: %d", static_cast<int>(reason));
   MQTTManager::getInstance().stateManager->getState()->settings.mqtt.status = DISCONNECTED;
+#ifdef WIFI_ENABLED
+  if (!OpenMatrixESPHome::hasActiveClients()) {
+    MQTTManager::getInstance().stateManager->getState()->settings.home_assistant.status = DISCONNECTED;
+  }
+#else
   MQTTManager::getInstance().stateManager->getState()->settings.home_assistant.status = DISCONNECTED;
+#endif
   if (WiFi.isConnected()) {
     if (MQTTManager::getInstance().pendingImmediateReconnect) {
       MQTTManager::getInstance().pendingImmediateReconnect = false;
@@ -139,7 +149,13 @@ void MQTTManager::onMqttDisconnect(AsyncMqttClientDisconnectReason reason) {
       xTimerStart(MQTTManager::getInstance().mqttReconnectTimer, 0);
     }
     MQTTManager::getInstance().stateManager->getState()->settings.mqtt.status = RECONNECTING;
+#ifdef WIFI_ENABLED
+    if (!OpenMatrixESPHome::hasActiveClients()) {
+      MQTTManager::getInstance().stateManager->getState()->settings.home_assistant.status = RECONNECTING;
+    }
+#else
     MQTTManager::getInstance().stateManager->getState()->settings.home_assistant.status = RECONNECTING;
+#endif
   }
 }
 

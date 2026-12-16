@@ -1,8 +1,33 @@
 #include "StateManager.h"
 #include "esp_log.h"
 
+namespace {
+struct StateLockGuard {
+  StateManager* sm;
+  explicit StateLockGuard(StateManager* manager) : sm(manager) {
+    if (sm) sm->lock();
+  }
+  ~StateLockGuard() {
+    if (sm) sm->unlock();
+  }
+};
+}  // namespace
+
 StateManager::StateManager(unsigned long saveIntervalinMinutes) {
     SAVE_INTERVAL = saveIntervalinMinutes * 60000;
+    _mutex = xSemaphoreCreateRecursiveMutex();
+}
+
+void StateManager::lock() {
+  if (_mutex != nullptr) {
+    xSemaphoreTakeRecursive(_mutex, portMAX_DELAY);
+  }
+}
+
+void StateManager::unlock() {
+  if (_mutex != nullptr) {
+    xSemaphoreGiveRecursive(_mutex);
+  }
 }
 
 State* StateManager::getState() {
@@ -10,6 +35,7 @@ State* StateManager::getState() {
 }
 
 void StateManager::serialize(String& buffer, bool settings_only) {
+  StateLockGuard guard(this);
   JsonDocument json;
 
   // Convert State to JSON
@@ -153,6 +179,7 @@ void StateManager::saveState() {
 }
 
 void StateManager::restore() {
+  StateLockGuard guard(this);
   // Restore state from FS
   File file = LittleFS.open("/state.json", "r");
   if (!file) {
@@ -395,5 +422,9 @@ void StateManager::saveTask(void* parameter) {
 StateManager::~StateManager() {
     if (_saveTaskHandle != NULL) {
         vTaskDelete(_saveTaskHandle);
+    }
+    if (_mutex != nullptr) {
+        vSemaphoreDelete(_mutex);
+        _mutex = nullptr;
     }
 }
