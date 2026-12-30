@@ -161,11 +161,12 @@ void WebServerManager::setupInterface() {
   });
 
   interface.onEffect([this](Effects effect) {
-    if (effectManager->getCurrentEffect() != (effect - 1) &&
-        (effect - 1) <= effectManager->getEffectCount()) {
-      effectManager->setEffect(effect - 1);
+    if (effect >= 1 &&
+        static_cast<size_t>(effect - 1) < effectManager->getEffectCount()) {
+      stateManager->lock();
       stateManager->getState()->effects.selected = effect;
       stateManager->getState()->mode = OpenMatrixMode::EFFECT;
+      stateManager->unlock();
       stateManager->save();
       log_i("Effect changed to: %d", static_cast<int>(effect));
     }
@@ -263,10 +264,10 @@ void WebServerManager::setupInterface() {
   interface.onHomeAssistantSettings([this](
     bool show_text
   ) {
+    stateManager->lock();
     stateManager->getState()->settings.home_assistant.show_text = show_text;
+    stateManager->unlock();
     stateManager->save();
-
-    // TODO: Do something with these Home Assistant settings
   });
 
   // Scheduler settings

@@ -537,9 +537,12 @@ void UI::handleImageUpload() {
 
     // Update the state with the new image
     if (_state_manager) {
-      _state_manager->getState()->image.selected = "/img/" + upload.filename;
+      String uploadedPath = "/img/" + upload.filename;
+      _state_manager->lock();
+      _state_manager->getState()->image.selected = uploadedPath;
+      _state_manager->unlock();
       _state_manager->save();
-      log_i("Image updated in state: %s", _state_manager->getState()->image.selected.c_str());
+      log_i("Image updated in state: %s", uploadedPath.c_str());
     }
   }
 }

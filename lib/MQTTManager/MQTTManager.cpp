@@ -188,8 +188,14 @@ void MQTTManager::handleIncomingMessage(char* topic, char* payload, AsyncMqttCli
   log_i("Received message on topic: %s", topicStr.c_str());
   log_i("Payload: %s", payloadStr.c_str());
 
-  if (topicStr == stateManager->getState()->settings.mqtt.matrix_text_topic) {
+  stateManager->lock();
+  const bool isTextTopic =
+      (topicStr == stateManager->getState()->settings.mqtt.matrix_text_topic);
+  if (isTextTopic) {
     stateManager->getState()->text.payload = payloadStr;
+  }
+  stateManager->unlock();
+  if (isTextTopic) {
     log_i("Updated text payload: %s", payloadStr.c_str());
   }
 

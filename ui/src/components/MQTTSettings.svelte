@@ -85,12 +85,15 @@
 </script>
 
 <SettingsCard on:submit={submitForm} on:click={submitForm} name={"MQTT"} loading={loading} isDirty={dirty}>
+  <p class="text-xs text-zinc-500 dark:text-zinc-400 -mt-2">
+    Optional — Home Assistant automatically detects this device natively without MQTT. Only configure MQTT for legacy setups or custom integrations.
+  </p>
   <div class="flex flex-row gap-x-3 justify-between">
     <div class="truncate text-sm font-medium text-zinc-800 dark:text-zinc-300">
       Status
     </div>
     <div>
-      <StatusBadge value={get(state)?.settings?.mqtt?.status} />
+      <StatusBadge value={$state?.settings?.mqtt?.status} />
     </div>
   </div>
   <div class="flex flex-row items-center gap-x-3 justify-between" title="MQTT broker hostname or IP address.">
