@@ -1,4 +1,5 @@
 #include "WebServerManager.h"
+#include "OpenMatrixESPHome.h"
 
 WebServerManager::WebServerManager(Matrix* matrix, EffectManager* effectManager,
                                    ImageDraw* imageDraw, StateManager* stateManager,
@@ -11,6 +12,10 @@ WebServerManager::WebServerManager(Matrix* matrix, EffectManager* effectManager,
       interface(&server, stateManager),
       stateManager(stateManager),
       taskManager(taskManager) {}
+
+void WebServerManager::setESPHome(OpenMatrixESPHome* espHome) {
+  this->espHome = espHome;
+}
 
 void WebServerManager::begin() {
   setupNetWizard();
@@ -114,23 +119,15 @@ void WebServerManager::setupNetWizard() {
 
 
 void WebServerManager::setupUniqueHostname() {
-  const char* baseHostname = "livegrid";
-  String hostname = baseHostname;
-  int suffix = 1;
-
-  while (suffix <= 5) {  // Increase max attempts to 5
-    if (MDNS.begin(hostname.c_str())) {
-      log_i("Hostname set to: %s", hostname.c_str());
-      MDNS.addService("http", "tcp", 80);  // Add this line
-      return;
-    }
-
-    // If setting the hostname fails, increment the suffix and try again
-    hostname = String(baseHostname) + String(suffix);
-    suffix++;
+  String hostname = OpenMatrixESPHome::getHostname();
+  if (MDNS.begin(hostname.c_str())) {
+    log_i("Hostname set to: %s", hostname.c_str());
+    MDNS.addService("http", "tcp", 80);
+    OpenMatrixESPHome::registerMdnsService(stateManager);
+    return;
   }
 
-  log_w("Failed to set unique hostname after 99 attempts. Using default.");
+  log_w("Failed to start mDNS with hostname: %s", hostname.c_str());
 }
 
 void WebServerManager::setupInterface() {
@@ -164,11 +161,12 @@ void WebServerManager::setupInterface() {
   });
 
   interface.onEffect([this](Effects effect) {
-    if (effectManager->getCurrentEffect() != (effect - 1) &&
-        (effect - 1) <= effectManager->getEffectCount()) {
-      effectManager->setEffect(effect - 1);
+    if (effect >= 1 &&
+        static_cast<size_t>(effect - 1) < effectManager->getEffectCount()) {
+      stateManager->lock();
       stateManager->getState()->effects.selected = effect;
       stateManager->getState()->mode = OpenMatrixMode::EFFECT;
+      stateManager->unlock();
       stateManager->save();
       log_i("Effect changed to: %d", static_cast<int>(effect));
     }
@@ -181,20 +179,25 @@ void WebServerManager::setupInterface() {
   });
   
   interface.onImage([this](String fileName) {
-    if (imageDraw->openGIF(fileName.c_str())) {
-      stateManager->getState()->image.selected = fileName;
+    String cleanName = OpenMatrixESPHome::normalizeImageName(fileName);
+    if (LittleFS.exists("/img/" + cleanName)) {
+      stateManager->lock();
+      stateManager->getState()->image.selected = cleanName;
       stateManager->getState()->mode = OpenMatrixMode::IMAGE;
+      stateManager->unlock();
       stateManager->save();
-      log_i("Image changed to: %s", fileName.c_str());
+      log_i("Image changed to: %s", cleanName.c_str());
     } else {
       log_e("Failed to open GIF: %s", fileName.c_str());
     }
   });
 
   interface.onText([this](String payload, TextSize size) {
+    stateManager->lock();
     stateManager->getState()->text.payload = payload;
     stateManager->getState()->text.size = size;
     stateManager->getState()->mode = OpenMatrixMode::TEXT;
+    stateManager->unlock();
     stateManager->save();
     log_i("Text changed to: (%d) %s", size, payload.c_str());
   });
@@ -209,6 +212,10 @@ void WebServerManager::setupInterface() {
     const char* matrix_text_topic,
     bool show_text
   ) {
+    bool clientIdChanged = false;
+    stateManager->lock();
+    clientIdChanged =
+        (stateManager->getState()->settings.mqtt.client_id != client_id);
     stateManager->getState()->settings.mqtt.host = host;
     stateManager->getState()->settings.mqtt.port = port;
     stateManager->getState()->settings.mqtt.client_id = client_id;
@@ -220,11 +227,14 @@ void WebServerManager::setupInterface() {
     stateManager->getState()->settings.mqtt.co2_topic = co2_topic;
     stateManager->getState()->settings.mqtt.matrix_text_topic = matrix_text_topic;
     stateManager->getState()->settings.mqtt.show_text = show_text;
-    
+    stateManager->unlock();
+
+    if (clientIdChanged) {
+      OpenMatrixESPHome::updateMdnsFriendlyName(stateManager);
+    }
+
     MQTTManager::getInstance().checkSettingsAndReconnect();
     stateManager->save();
-
-    // TODO: Do something with these MQTT settings     
   });
 
   interface.onDmxSettings([this](
@@ -254,10 +264,10 @@ void WebServerManager::setupInterface() {
   interface.onHomeAssistantSettings([this](
     bool show_text
   ) {
+    stateManager->lock();
     stateManager->getState()->settings.home_assistant.show_text = show_text;
+    stateManager->unlock();
     stateManager->save();
-
-    // TODO: Do something with these Home Assistant settings
   });
 
   // Scheduler settings
@@ -305,6 +315,9 @@ void WebServerManager::startServer() {
   log_i("[*] Attaching ElegantOTA");
   ElegantOTA.onStart([this]() {
     log_i("[OTA] Starting update — suspending background tasks");
+    if (espHome) {
+      espHome->stop();
+    }
     if (taskManager) {
       taskManager->suspendTask("TOFTask");
       taskManager->suspendTask("MQTTTask");
@@ -315,12 +328,17 @@ void WebServerManager::startServer() {
   });
   ElegantOTA.onEnd([this](bool success) {
     log_i("[OTA] Update finished: %s", success ? "SUCCESS" : "FAILED");
-    if (!success && taskManager) {
-      taskManager->resumeTask("TOFTask");
-      taskManager->resumeTask("MQTTTask");
-      taskManager->resumeTask("SensorTask");
-      taskManager->resumeTask("TouchTask");
-      taskManager->resumeTask("DebugMonitor");
+    if (!success) {
+      if (espHome) {
+        espHome->begin();
+      }
+      if (taskManager) {
+        taskManager->resumeTask("TOFTask");
+        taskManager->resumeTask("MQTTTask");
+        taskManager->resumeTask("SensorTask");
+        taskManager->resumeTask("TouchTask");
+        taskManager->resumeTask("DebugMonitor");
+      }
     }
   });
   ElegantOTA.begin(&server);

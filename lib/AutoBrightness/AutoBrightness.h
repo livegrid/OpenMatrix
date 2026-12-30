@@ -22,6 +22,7 @@ public:
     void updateSensorValues();
     float getLux();
     uint8_t matrixBrightness();
+    bool isWorking() const { return sensorWorking; }
 };
 
 #endif

@@ -11,6 +11,7 @@
 #include <WebServer.h>
 
 #include "MQTTManager.h"
+#include "OpenMatrixESPHome.h"
 #include "UI.h"
 #include "WebServerManager.h"
 #endif
@@ -73,6 +74,12 @@ TextDraw textDraw(&matrix);
 #ifdef WIFI_ENABLED
 WebServerManager webServerManager(&matrix, &effectManager, &imageDraw,
                                   &stateManager, &taskManager);
+#ifdef BH1750_ENABLED
+OpenMatrixESPHome espHome(&stateManager, &effectManager, &scd40,
+                          &autoBrightness);
+#else
+OpenMatrixESPHome espHome(&stateManager, &effectManager, &scd40, nullptr);
+#endif
 #endif
 
 #include "Edmx.h"
@@ -137,10 +144,25 @@ void displayTask(void* parameter) {
 
   uint8_t currentMode =
       99;  // make sure currentMode is not the same as OpenMatrixMode
-  uint8_t lastAppliedBrightness = 255;
+  Effects currentEffect = Effects::NONE;
+  String currentImage = "";
+  int16_t lastAppliedBrightness = -1;
+
+  auto normalizeGifName = [](const String& rawName) -> String {
+    String cleaned = rawName;
+    if (cleaned.startsWith("/img/")) {
+      cleaned = cleaned.substring(5);
+    }
+    int lastSlash = cleaned.lastIndexOf('/');
+    if (lastSlash >= 0) {
+      cleaned = cleaned.substring(lastSlash + 1);
+    }
+    return cleaned;
+  };
 
   // Initialize components
   effectManager.setEffect(stateManager.getState()->effects.selected - 1);
+  currentEffect = stateManager.getState()->effects.selected;
   imageDraw.begin();
   stateManager.getState()->mode = OpenMatrixMode::AQUARIUM;
 
@@ -172,23 +194,60 @@ void displayTask(void* parameter) {
 
     if (stateManager.getState()->power) {
       const int64_t frameStartUs = esp_timer_get_time();
-      if (currentMode != stateManager.getState()->mode) {
+      const uint8_t desiredMode = stateManager.getState()->mode;
+      if (currentMode != desiredMode) {
         if (currentMode == OpenMatrixMode::IMAGE) {
           imageDraw.closeGIF();
+          currentImage = "";
         }
-        currentMode = stateManager.getState()->mode;
+        currentMode = desiredMode;
         switch (currentMode) {
-          case OpenMatrixMode::EFFECT:
-            effectManager.setEffect(stateManager.getState()->effects.selected -
-                                    1);
+          case OpenMatrixMode::EFFECT: {
+            Effects desiredEff = stateManager.getState()->effects.selected;
+            size_t idx = (desiredEff >= 1) ? static_cast<size_t>(desiredEff - 1) : 0;
+            if (idx < effectManager.getEffectCount()) {
+              effectManager.setEffect(idx);
+            }
+            currentEffect = desiredEff;
             break;
-          case OpenMatrixMode::IMAGE:
-            imageDraw.openGIF(stateManager.getState()->image.selected.c_str());
+          }
+          case OpenMatrixMode::IMAGE: {
+            stateManager.lock();
+            String desiredImg = normalizeGifName(stateManager.getState()->image.selected);
+            stateManager.unlock();
+            imageDraw.openGIF(desiredImg.c_str());
+            currentImage = desiredImg;
             break;
-          case OpenMatrixMode::TEXT:
-            textDraw.setSize(stateManager.getState()->text.size);
-            textDraw.drawText(stateManager.getState()->text.payload);
+          }
+          case OpenMatrixMode::TEXT: {
+            stateManager.lock();
+            TextSize sz = stateManager.getState()->text.size;
+            String txt = stateManager.getState()->text.payload;
+            stateManager.unlock();
+            textDraw.setSize(sz);
+            textDraw.drawText(txt);
             break;
+          }
+          default:
+            break;
+        }
+      } else if (currentMode == OpenMatrixMode::EFFECT) {
+        Effects desiredEff = stateManager.getState()->effects.selected;
+        if (desiredEff != currentEffect) {
+          size_t idx = (desiredEff >= 1) ? static_cast<size_t>(desiredEff - 1) : 0;
+          if (idx < effectManager.getEffectCount()) {
+            effectManager.setEffect(idx);
+          }
+          currentEffect = desiredEff;
+        }
+      } else if (currentMode == OpenMatrixMode::IMAGE) {
+        stateManager.lock();
+        String desiredImg = normalizeGifName(stateManager.getState()->image.selected);
+        stateManager.unlock();
+        if (desiredImg != currentImage) {
+          imageDraw.closeGIF();
+          imageDraw.openGIF(desiredImg.c_str());
+          currentImage = desiredImg;
         }
       }
 
@@ -197,7 +256,11 @@ void displayTask(void* parameter) {
         stateManager.save();
       }
 
-      if (touchMenu.shouldStartDemo()) {
+      if (touchMenu.shouldStartDemo()
+#ifdef WIFI_ENABLED
+          || espHome.consumePendingDemoStart()
+#endif
+      ) {
         aquarium.startDemo();
       }
 
@@ -218,11 +281,16 @@ void displayTask(void* parameter) {
             imageDraw.showGIF();
             matrix.background->display();
             break;
-          case OpenMatrixMode::TEXT:
-            textDraw.setSize(stateManager.getState()->text.size);
-            textDraw.drawText(stateManager.getState()->text.payload);
+          case OpenMatrixMode::TEXT: {
+            stateManager.lock();
+            TextSize sz = stateManager.getState()->text.size;
+            String txt = stateManager.getState()->text.payload;
+            stateManager.unlock();
+            textDraw.setSize(sz);
+            textDraw.drawText(txt);
             matrix.background->display();
             break;
+          }
           case OpenMatrixMode::AQUARIUM:
             aquarium.update(touchMenu.showSensorData());
             aquarium.display();
@@ -276,10 +344,12 @@ void displayTask(void* parameter) {
       // Apply manual brightness changes when autobrightness is disabled
       if (!stateManager.getState()->autobrightness) {
         uint8_t desired = stateManager.getState()->brightness;
-        if (desired != lastAppliedBrightness) {
+        if (static_cast<int16_t>(desired) != lastAppliedBrightness) {
           matrix.setBrightness(desired);
           lastAppliedBrightness = desired;
         }
+      } else {
+        lastAppliedBrightness = -1;
       }
     }
     else {
@@ -326,11 +396,13 @@ void serverTask(void* parameter) {
 
   // Setup the web interface and start server
   webServerManager.setupAfterWiFi();
+  espHome.begin();
 
   log_i("[ServerTask] All services started.");
 
   for (;;) {
     webServerManager.handleClient();
+    espHome.loop();
     vTaskDelay(pdMS_TO_TICKS(10));
   }
 }
@@ -539,6 +611,17 @@ void setup(void) {
 #endif
 
 #ifdef WIFI_ENABLED
+  espHome.setStateNotifyCallback([](bool lightChanged, bool autoBrightnessChanged) {
+    if (MQTTManager::getInstance().isConnected()) {
+      if (lightChanged) {
+        MQTTManager::getInstance().publishLightState();
+      }
+      if (autoBrightnessChanged) {
+        MQTTManager::getInstance().publishAutoBrightnessState();
+      }
+    }
+  });
+  webServerManager.setESPHome(&espHome);
   // Internal stack: NetWizard writes WiFi credentials and esp_wifi writes PHY
   // calibration to NVS from this task. Flash writes disable the cache, and a
   // task with a PSRAM stack cannot run then (interrupt WDT reset).

@@ -49,7 +49,7 @@
           }
         });
       } else {
-        alert("Failed to save eDMX settings.");
+        alert("Failed to save Home Assistant settings.");
       }
     } catch (err) {
       console.error(err);
@@ -69,12 +69,15 @@
 </script>
 
 <SettingsCard on:submit={submitForm} on:click={submitForm} name={"Home Assistant"} className={'col-span-2'} loading={loading} isDirty={dirty}>
+  <p class="text-xs text-zinc-500 dark:text-zinc-400 -mt-2">
+    Automatically detected by Home Assistant on your local network — no manual configuration required.
+  </p>
   <div class="flex flex-row gap-x-3 justify-between" title="Show text overlay when using Home Assistant text control.">
     <div class="truncate text-sm font-medium text-zinc-800 dark:text-zinc-300">
       Status
     </div>
     <div>
-      <StatusBadge value={get(state)?.settings?.hass?.status} />
+      <StatusBadge value={$state?.settings?.hass?.status} />
     </div>
   </div>
   <div class="flex flex-row gap-x-3 justify-between">

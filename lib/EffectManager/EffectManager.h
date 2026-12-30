@@ -25,6 +25,7 @@ public:
     void prevEffect();
     
     size_t getEffectCount() const;
+    const char* getEffectName(size_t index) const;
     const char* getCurrentEffectName() const;
     uint8_t getCurrentEffect() const;
 

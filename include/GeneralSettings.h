@@ -2,7 +2,7 @@
 
 #define FIRMWARE_VERSION_MAJOR 2
 #define FIRMWARE_VERSION_MINOR 4
-#define FIRMWARE_VERSION_PATCH 2
+#define FIRMWARE_VERSION_PATCH 5
 
 // Livegrid model. Uncomment at most one (or override via -DPANEL_* build flag).
 // PANEL_AURA:     192x64 HUB75 on OMatrix, built-in VL53L8CX

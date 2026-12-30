@@ -6,6 +6,7 @@
 #include "ArduinoJson.h"
 #include "GeneralSettings.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "StateDefaults.h"
 
@@ -182,10 +183,13 @@ class StateManager {
         bool stateChanged;
         void restore();
         void startPeriodicSave();
+        void lock();
+        void unlock();
         ~StateManager();
     private:
         State _state;
-        TaskHandle_t _saveTaskHandle;
+        TaskHandle_t _saveTaskHandle = nullptr;
+        SemaphoreHandle_t _mutex = nullptr;
         static void saveTask(void* parameter);
                 
         void setDefaultState();
